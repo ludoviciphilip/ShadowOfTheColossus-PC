@@ -6675,10 +6675,29 @@ bool Rasterizer::IsMapped(VAddr addr, u64 size) {
         // Memory range wrapped the address space, cannot be mapped.
         return false;
     }
-    const auto range = decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
-
+    const VAddr end = addr + size;
     Common::RecursiveSharedLock lock{mapped_ranges_mutex};
-    return boost::icl::contains(mapped_ranges, range);
+    const u64 gen = mapped_ranges_gen.load(std::memory_order_relaxed);
+    struct MappedCacheSlot {
+        const Rasterizer* owner{};
+        u64 gen{};
+        VAddr lo{};
+        VAddr hi{};
+    };
+    static thread_local std::array<MappedCacheSlot, 4> cache{};
+    static thread_local u32 next_slot = 0;
+    for (const auto& s : cache) {
+        if (s.owner == this && s.gen == gen && addr >= s.lo && end <= s.hi) [[likely]] {
+            return true;
+        }
+    }
+    const auto range = decltype(mapped_ranges)::interval_type::right_open(addr, end);
+    const auto it = mapped_ranges.find(range);
+    if (it != mapped_ranges.end() && it->lower() <= addr && end <= it->upper()) {
+        cache[next_slot++ & 3u] = {this, gen, it->lower(), it->upper()};
+        return true;
+    }
+    return false;
 }
 
 void Rasterizer::MapMemory(VAddr addr, u64 size) {
@@ -6686,6 +6705,7 @@ void Rasterizer::MapMemory(VAddr addr, u64 size) {
     {
         std::scoped_lock lock{mapped_ranges_mutex};
         mapped_ranges += decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
+        mapped_ranges_gen.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -6730,6 +6750,7 @@ void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
     {
         std::scoped_lock lock{mapped_ranges_mutex};
         mapped_ranges -= decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
+        mapped_ranges_gen.fetch_add(1, std::memory_order_relaxed);
     }
     // sotc: SOTC_VIS_DIRECT v2: memory a visibility dispatch wrote directly is given back only once
     // the GPU finished the dispatches queued so far (a late write would land in memory the game

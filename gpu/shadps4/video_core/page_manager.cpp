@@ -11,6 +11,7 @@
 #include <tuple>
 #include <vector>
 #include <utility>
+#include <boost/container/small_vector.hpp>
 #include <boost/icl/interval_map.hpp>
 #include <boost/icl/interval_set.hpp>
 #include <mutex>
@@ -310,6 +311,8 @@ struct PageManager::Impl {
     };
 
     static constexpr size_t ADDRESS_BITS = 40;
+    static constexpr size_t LOCK_SHIFT = 4; // 16 pages = 64 KiB per lock stripe
+    static constexpr size_t LOCK_PAGE_BITS = PM_PAGE_BITS + LOCK_SHIFT;
     static constexpr size_t NUM_ADDRESS_PAGES = 1ULL << (40 - PM_PAGE_BITS);
     static constexpr size_t NUM_ADDRESS_LOCKS = NUM_ADDRESS_PAGES / NUM_REGION_PAGES;
     inline static Vulkan::Rasterizer* rasterizer;
@@ -334,7 +337,8 @@ struct PageManager::Impl {
         const u64 page_start = address >> PM_PAGE_BITS;
         const u64 page_end = std::min<u64>(Common::DivCeil(address + size, PM_PAGE_SIZE),
                                            NUM_ADDRESS_PAGES);
-        std::vector<u64> locked_pages;
+        boost::container::small_vector<u64, 32> locked_stripes;
+        u64 last_stripe = ~0ULL;
         u64 run_begin{};
         u64 run_pages{};
         Core::MemoryPermission run_perms{};
@@ -350,8 +354,12 @@ struct PageManager::Impl {
                 flush();
                 continue;
             }
-            locks[page].lock();
-            locked_pages.push_back(page);
+            const u64 stripe = page >> LOCK_SHIFT;
+            if (stripe != last_stripe) {
+                locks[stripe].lock();
+                locked_stripes.push_back(stripe);
+                last_stripe = stripe;
+            }
             const auto perms = state->Perms();
             if (perms == Core::MemoryPermission::ReadWrite) {
                 flush();
@@ -367,8 +375,8 @@ struct PageManager::Impl {
             }
         }
         flush();
-        for (const u64 page : locked_pages) {
-            locks[page].unlock();
+        for (const u64 stripe : locked_stripes) {
+            locks[stripe].unlock();
         }
     }
 
@@ -386,9 +394,10 @@ struct PageManager::Impl {
         if (!state) {
             return false;
         }
-        locks[page].lock();
+        const u64 stripe = page >> LOCK_SHIFT;
+        locks[stripe].lock();
         Protect(page << PM_PAGE_BITS, PM_PAGE_SIZE, state->Perms());
-        locks[page].unlock();
+        locks[stripe].unlock();
         return true;
     }
 
@@ -397,7 +406,7 @@ struct PageManager::Impl {
         const size_t start_page = begin >> PM_PAGE_BITS;
         const size_t end_page = end >> PM_PAGE_BITS;
         cached_pages.reserve(start_page, end_page);
-        locks.reserve(start_page, end_page);
+        locks.reserve(start_page >> LOCK_SHIFT, end_page >> LOCK_SHIFT);
     }
 
     void UpdatePageWatchers(VAddr addr, u64 size, PageOp write_op) {
@@ -432,13 +441,21 @@ struct PageManager::Impl {
             EnsurePages(aligned_addr, aligned_end);
         }
 
+        boost::container::small_vector<u64, 32> locked_stripes;
+        u64 last_stripe = ~0ULL;
+
         for (u64 page = page_start; page != page_end; ++page) {
             PageState* state = cached_pages.find(page);
             if (!state) {
                 continue;
             }
 
-            locks[page].lock();
+            const u64 stripe = page >> LOCK_SHIFT;
+            if (stripe != last_stripe) {
+                locks[stripe].lock();
+                locked_stripes.push_back(stripe);
+                last_stripe = stripe;
+            }
 
             const auto old_perms = state->Perms();
             if (page == page_start) {
@@ -470,10 +487,8 @@ struct PageManager::Impl {
         // Add pending (un)protect action
         release_pending();
 
-        for (u64 page = page_start; page != page_end; ++page) {
-            if (auto* lock = locks.find(page)) {
-                lock->unlock();
-            }
+        for (const u64 stripe : locked_stripes) {
+            locks[stripe].unlock();
         }
     }
 
@@ -483,6 +498,18 @@ struct PageManager::Impl {
         const u64 base_page = base_addr >> PM_PAGE_BITS;
         const u64 page_start = bounds.start_word * PAGES_PER_WORD + bounds.start_page;
         const u64 page_end = bounds.end_word * PAGES_PER_WORD + bounds.end_page + 1;
+        if (page_start >= page_end) {
+            return;
+        }
+        ASSERT((base_page & (NUM_REGION_PAGES - 1)) == 0);
+        ASSERT(page_end <= NUM_REGION_PAGES);
+
+        PageState* const page_base = cached_pages.find(base_page);
+        if (!page_base) {
+            return;
+        }
+        auto* const lock_base = locks.find(base_page >> LOCK_SHIFT);
+        ASSERT(lock_base != nullptr);
 
         Core::MemoryPermission perms{};
         u64 range_begin = base_page + page_start;
@@ -498,15 +525,16 @@ struct PageManager::Impl {
             }
         };
 
+        const u64 stripe_start = page_start >> LOCK_SHIFT;
+        const u64 stripe_end = (page_end - 1) >> LOCK_SHIFT;
+        for (u64 stripe = stripe_start; stripe <= stripe_end; ++stripe) {
+            lock_base[stripe].lock();
+        }
+
         for (u64 page = page_start; page != page_end; ++page) {
-            PageState* state = cached_pages.find(base_page + page);
-            if (!state) {
-                continue;
-            }
+            PageState& state = page_base[page];
 
-            locks[base_page + page].lock();
-
-            const auto old_perms = state->Perms();
+            const auto old_perms = state.Perms();
             if (page == page_start) {
                 perms = old_perms;
             }
@@ -514,7 +542,7 @@ struct PageManager::Impl {
             // Apply the change to the page state
             const bool update_write = write_op != PageOp::None && write_mask.GetPage(page);
             const bool update_read = read_op != PageOp::None && read_mask.GetPage(page);
-            const auto new_perms = state->Update(write_op, update_write, read_op, update_read);
+            const auto new_perms = state.Update(write_op, update_write, read_op, update_read);
 
             if (new_perms != perms) [[unlikely]] {
                 // If the protection changed add pending (un)protect action
@@ -540,10 +568,8 @@ struct PageManager::Impl {
         // Add pending (un)protect action
         release_pending();
 
-        for (u64 page = page_start; page != page_end; ++page) {
-            if (auto* lock = locks.find(base_page + page)) {
-                lock->unlock();
-            }
+        for (u64 stripe = stripe_start; stripe <= stripe_end; ++stripe) {
+            lock_base[stripe].unlock();
         }
     }
 
@@ -563,7 +589,7 @@ struct PageManager::Impl {
 #endif
         static constexpr size_t ADDRESS_SPACE_BITS = ADDRESS_BITS;
         static constexpr size_t L1_BITS = 16;
-        static constexpr size_t PAGE_BITS = PM_PAGE_BITS;
+        static constexpr size_t PAGE_BITS = LOCK_PAGE_BITS;
         static constexpr bool NULL_CHECK = false;
     };
     Common::MultiLevelPageTable<MutexTraits> locks;
@@ -1001,7 +1027,7 @@ struct SignalImpl : public PageManager::Impl {
             return false;
         }
         {
-            std::scoped_lock lock{self->locks[page]};
+            std::scoped_lock lock{self->locks[page >> LOCK_SHIFT]};
             if (state->num_read_watchers != 0) {
                 return false; // a GPU write protected it just now
             }
