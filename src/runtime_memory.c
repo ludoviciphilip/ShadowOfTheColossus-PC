@@ -1692,14 +1692,14 @@ static __thread unsigned region_cache_next;
 /* sotc: plus 512 direct-mapped entries by 16 KiB of address. The command processor's buffer binds
  * touch more regions than the 8 recent ones, so most lookups took the read lock and a binary
  * search (~4.5% of that thread: libwinpthread, vma_index). SOTC_REGION_DIRECT=0: ring only. */
-#define REGION_DIRECT_SLOTS 512
+#define REGION_DIRECT_SLOTS 1024
 static __thread CachedRegion region_direct[REGION_DIRECT_SLOTS];
 static int region_direct_on=-1; /* -1 until pool(): lookups only, no fills */
 static void region_direct_init(void) {
     const char *v=getenv("SOTC_REGION_DIRECT");
     region_direct_on=!(v && v[0]=='0');
 }
-static size_t region_direct_slot(uintptr_t address) { return (address>>14)&(REGION_DIRECT_SLOTS-1); }
+static size_t region_direct_slot(uintptr_t address) { return ((address>>14)^(address>>24))&(REGION_DIRECT_SLOTS-1); }
 /* An entry read at an older generation is checked against the writes since (region_unchanged)
  * and, while no write is under way, stamped with the current one. */
 /* sotc: [qa,qb) is the part of the region the caller uses (qb 0: the whole region). A write that

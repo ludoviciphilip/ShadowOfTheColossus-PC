@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # sotc (Linux): reproducible A/B attract-demo benchmark across Linux tuning presets.
-# Runs tools/sotc_play.py headlessly against out/bb-probe and prints a summary table with
-# avg FPS (from 45 s on), min FPS, frames >50 ms, worst frame, PC memory state, and memory tracking.
+# Runs tools/sotc_play.py against out/bb-probe and prints a summary table with avg/min FPS,
+# median frame time (p50), >50 ms frames, worst frame, draw busy time, PC memory, and affinity.
 # Usage:
 #   bash tools/linux_bench_ab.sh [preset ...]
 # Presets:
-#   baseline pc_memory pc_memory_3gb pc_memory_preimport pin1 pin2 pin3 no_protect_fast vis_direct
+#   baseline pc_memory pc_memory_3gb pc_memory_preimport pin1 pin2 pin3 no_protect_fast
+#   wait_marker no_rec_spin vis_direct
 # Environment:
 #   SOTC_GAME_DIR   game dump directory (auto-read from user/launcher_settings.json if unset)
-#   BENCH_SECONDS   seconds per run (default 90)
+#   BENCH_SECONDS   seconds per run (default 140)
 #   BENCH_MODES     sotc_modes.py modes (default fps60,af16)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,7 +21,7 @@ fi
 G=${SOTC_GAME_DIR:-"$HOME/Projects/CUSA08809"}
 [[ -d "$G" ]] || { echo "Game dir not found: $G (set SOTC_GAME_DIR)" >&2; exit 1; }
 
-SECONDS_TOTAL=${BENCH_SECONDS:-90}
+SECONDS_TOTAL=${BENCH_SECONDS:-140}
 MODES=${BENCH_MODES:-fps60,af16}
 
 $PY scripts/sotc_modes.py "$G" --out out --modes "$MODES" --cvars "$BENCH_CVARS" >/dev/null
@@ -52,6 +53,10 @@ preset_env() {
             echo "SOTC_PIN=3" ;;
         no_protect_fast)
             echo "SOTC_PROTECT_FAST=0" ;;
+        wait_marker)
+            echo "SOTC_WAIT_MARKER=2" ;;
+        no_rec_spin)
+            echo "SOTC_REC_SPIN_US=0" ;;
         vis_direct)
             echo "SOTC_PC_MEMORY=1 SOTC_VIS_DIRECT=1 SOTC_VIS_DIRECT_ORDER=1" ;;
         *)
@@ -60,10 +65,10 @@ preset_env() {
 }
 
 echo "Linux A/B attract benchmark: game=$G duration=${SECONDS_TOTAL}s modes=$MODES"
-printf '%-20s | %-8s | %-7s | %-9s | %-8s | %-12s | %s\n' \
-    "Preset" "Avg FPS" "Min FPS" ">50ms f" "Worst ms" "Tracker" "Notes"
-printf '%-20s-+-%-8s-+-%-7s-+-%-9s-+-%-8s-+-%-12s-+-%s\n' \
-    "--------------------" "--------" "-------" "---------" "--------" "------------" "--------------------"
+printf '%-18s | %-8s | %-7s | %-7s | %-6s | %-8s | %-7s | %s\n' \
+    "Preset" "Avg FPS" "Min FPS" "p50 ms" ">50ms" "Worst ms" "Draw ms" "Notes"
+printf '%-18s-+-%-8s-+-%-7s-+-%-7s-+-%-6s-+-%-8s-+-%-7s-+-%s\n' \
+    "------------------" "--------" "-------" "-------" "------" "--------" "-------" "--------------------"
 
 for preset in "${PRESETS[@]}"; do
     extra_str=$(preset_env "$preset")
@@ -78,40 +83,64 @@ for preset in "${PRESETS[@]}"; do
         --env BB_VBLANK_HZ=120 --env SOTC_FPS=1 "${BENCH_ENV[@]}" "${extra_args[@]}" >/dev/null 2>&1 || true
 
     stats=$($PY - "$log" <<'PYEOF'
-import re, sys
+import re, statistics, sys
+
 text = open(sys.argv[1], errors='replace').read()
-fps_samples = []
-for m in re.finditer(r'SOTC FPS[^0-9]*([0-9.]+)\s+@\s*([0-9.]+)', text):
-    f, t = float(m.group(1)), float(m.group(2))
-    if t >= 45.0:
-        fps_samples.append(f)
-if not fps_samples:
-    for m in re.finditer(r'SOTC FPS.*?([0-9]+(?:\.[0-9]+)?)\s*(?:\(|at)?', text):
-        fps_samples.append(float(m.group(1)))
-avg_fps = f"{sum(fps_samples)/len(fps_samples):.2f}" if fps_samples else "n/a"
-min_fps = f"{min(fps_samples):.1f}" if fps_samples else "n/a"
-over50 = 0
-worst = 0.0
-for m in re.finditer(r'(\d+)\s+quadros acima de 50 ms,\s+pior\s+([0-9.]+)\s+ms|(\d+)\s+frames over 50 ms,\s+worst\s+([0-9.]+)\s+ms', text):
-    if m.group(1):
-        over50 += int(m.group(1)); worst = max(worst, float(m.group(2)))
-    else:
-        over50 += int(m.group(3)); worst = max(worst, float(m.group(4)))
-tracker = "userfaultfd" if "Memory tracking method: userfaultfd" in text else ("signals" if "Memory tracking method: signals" in text else "unknown")
+pending_frame = None
+windows = []
+draw_busy = []
+
+for line in text.splitlines():
+    fm = re.search(r'SOTC FRAMES\s+p50\s+([0-9.]+)\s+ms,\s+p99\s+([0-9.]+)\s+ms.*?worst\s+([0-9.]+)\s+ms.*?>50 ms:\s+(\d+)', line)
+    if fm:
+        pending_frame = (float(fm.group(1)), float(fm.group(3)), int(fm.group(4)))
+        continue
+    sm = re.search(r'SOTC FPS\s+([0-9.]+)\s+at\s+([0-9.]+)s', line)
+    if sm:
+        fps, t = float(sm.group(1)), float(sm.group(2))
+        windows.append((t, fps, pending_frame))
+        pending_frame = None
+        continue
+    tm = re.search(r'threads per frame.*?draw busy\s+([0-9.]+)\s+ms', line)
+    if tm:
+        draw_busy.append(float(tm.group(1)))
+
+gp = [w for w in windows if w[0] >= 60.0]
+used = gp if gp else windows
+fps_vals = [w[1] for w in used]
+p50_vals = [w[2][0] for w in used if w[2] is not None]
+worst_vals = [w[2][1] for w in used if w[2] is not None]
+over50_vals = [w[2][2] for w in used if w[2] is not None]
+
+avg_fps = f"{sum(fps_vals)/len(fps_vals):.2f}" if fps_vals else "n/a"
+min_fps = f"{min(fps_vals):.1f}" if fps_vals else "n/a"
+p50_s = f"{statistics.median(p50_vals):.1f}" if p50_vals else "n/a"
+over50_s = str(sum(over50_vals)) if over50_vals else "n/a"
+worst_s = f"{max(worst_vals):.1f}" if worst_vals else "n/a"
+draw_s = f"{sum(draw_busy)/len(draw_busy):.2f}" if draw_busy else "n/a"
+
 notes = []
-if "SOTC PC memory:" in text:
-    m_pc = re.search(r'SOTC PC memory: ([^\n]+)', text)
-    if m_pc:
-        notes.append(m_pc.group(1)[:48])
-if "Runtime: thread placement" in text:
-    m_pin = re.search(r'Runtime: thread placement[^\n]+', text)
-    if m_pin:
-        notes.append(m_pin.group(0)[:48])
-worst_s = f"{worst:.1f}" if worst else "n/a"
-print(f"{avg_fps}|{min_fps}|{over50}|{worst_s}|{tracker}|{'; '.join(notes)}")
+if "Memory tracking method: userfaultfd" in text:
+    notes.append("uffd")
+elif "Memory tracking method: signals" in text:
+    notes.append("sigsegv")
+m_lock = re.search(r'SOTC memory lock: .*?readers waited (\d+ times, [0-9.]+ ms)', text)
+if m_lock:
+    notes.append(f"lock rd {m_lock.group(1)}")
+m_pc = re.search(r'SOTC PC memory: ([^\n]+)', text)
+if m_pc:
+    notes.append(m_pc.group(1)[:48])
+m_ev = re.findall(r'SOTC PC memory: evicted [^\n]+', text)
+if m_ev:
+    notes.append(m_ev[-1].replace('SOTC PC memory: ', ''))
+m_pin = re.search(r'Runtime: thread placement[^\n]+', text)
+if m_pin:
+    notes.append(m_pin.group(0).replace('Runtime: ', '')[:52])
+
+print(f"{avg_fps}|{min_fps}|{p50_s}|{over50_s}|{worst_s}|{draw_s}|{'; '.join(notes)}")
 PYEOF
 )
-    IFS='|' read -r avg_fps min_fps over50 worst_ms tracker notes <<< "$stats"
-    printf '%-20s | %-8s | %-7s | %-9s | %-8s | %-12s | %s\n' \
-        "$preset" "$avg_fps" "$min_fps" "$over50" "$worst_ms" "$tracker" "$notes"
+    IFS='|' read -r avg_fps min_fps p50_ms over50 worst_ms draw_ms notes <<< "$stats"
+    printf '%-18s | %-8s | %-7s | %-7s | %-6s | %-8s | %-7s | %s\n' \
+        "$preset" "$avg_fps" "$min_fps" "$p50_ms" "$over50" "$worst_ms" "$draw_ms" "$notes"
 done

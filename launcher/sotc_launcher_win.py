@@ -78,7 +78,7 @@ def settings_file():
 from sotc_modes import GAMES  # noqa: E402
 GAME_ID = 'CUSA08809'
 SYS_MODULES = ('libSceUlt.sprx', 'libSceNgs2.sprx')
-VERSION = '0.79.0'
+VERSION = '0.80.0'
 # sotc: the port version whose shader translation the cache holds (clear_shader_cache_after_update).
 # Raise it to the new VERSION in a release that changes how shaders are translated or stored
 # (shader_recompiler/, the SPIR-V emitters, vk_pipeline_serialization.cpp versions, cache_storage
@@ -1565,13 +1565,17 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
         threading.Thread(target=self.detect_gpu, daemon=True).start()
         # sotc: self-update (sotc_update.py): the result of an update that just ran, then a check.
         self.updating = False
-        if FROZEN:
+        self.pending_update = None
+        self.update_banner = None
+        self.update_dialog = None
+        self.update_cancel = None
+        if sotc_update.can_update(PORT_DIR):
             error = sotc_update.cleanup(PORT_DIR)
             if error:
                 root.after(500, lambda: messagebox.showerror('Shadow of the Colossus', _(
                     'A atualização falhou e a versão anterior foi mantida:\n{}',
                     'The update failed and the previous version was kept:\n{}').format(error)))
-        if self.app.get('check_updates', True) and (sotc_update.can_update() or os.environ.get('SOTC_UPDATE_URL')):
+        if self.app.get('check_updates', True) and (sotc_update.can_update(PORT_DIR) or os.environ.get('SOTC_UPDATE_URL')):
             root.after(2000, lambda: self.check_updates(False))
 
     def px(self, size):
@@ -1638,6 +1642,8 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
         s.configure('Muted.TLabel', background=PANEL, foreground=MUTED, font=(ui_font(), 9))
         s.configure('Section.TLabel', background=PANEL, foreground=GOLD, font=(title_font(), 13))
         s.configure('Warning.TLabel', background='#1e1a12', foreground='#e0b866', padding=(10, 6))
+        s.configure('Gold.Horizontal.TProgressbar', troughcolor=CARD, background=GOLD,
+                    bordercolor=LINE, lightcolor=GOLD, darkcolor=GOLD, thickness=self.px(10))
 
     # ---- widget helpers ----------------------------------------------------------------------
     def var(self, key):
@@ -1817,9 +1823,7 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
         ttk.Checkbutton(side, text=_('Visão avançada', 'Expert view'), variable=self.var('expert_view'),
                         style='Bar.TCheckbutton', command=self.apply_view).pack(anchor='w', padx=22, pady=(0, 10))
         links = [(_('Registro do jogo', 'Game log'), lambda: self.show('log'))]
-        # sotc_update.py installs the Windows release, and on Linux replaces the AppImage it runs from.
-        if IS_WINDOWS or sotc_update.running_appimage():
-            links.append((_('Procurar atualização', 'Check for updates'), lambda: self.check_updates(True)))
+        links.append((_('Procurar atualização', 'Check for updates'), lambda: self.check_updates(True)))
         links.append((_('Configurar de novo', 'Set up again'), self.show_setup))
         for text, command in links:
             link = tk.Label(side, text=text, bg=BG, fg=MUTED, font=(ui_font(), 9, 'underline'), cursor='hand2')
@@ -1829,6 +1833,7 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
 
         right = tk.Frame(self.root, bg=PANEL)
         right.pack(side='left', fill='both', expand=True)
+        self.right_pane = right
         bar = tk.Frame(right, bg=BG, height=self.px(72))
         bar.pack(fill='x', side='bottom')
         tk.Frame(right, bg=LINE, height=1).pack(fill='x', side='bottom')
@@ -2796,12 +2801,13 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
                else _('• Sem DLC', '• No DLC'))
         pairs = [('game', game), ('dlc', dlc), ('sound', sound), ('saves', save), ('gpu', self.gpu_text)]
         if 'linux_mem' in self.checks:
-            uffd = linux_userfaultfd_status()
-            if uffd is True:
-                linux_mem = _('✓ Memória Linux: userfaultfd ativo', '✓ Linux memory: userfaultfd active')
-            elif uffd is False:
-                linux_mem = _('• Memória Linux: userfaultfd desativado (usando SIGSEGV) — opcional: sudo sysctl -w vm.unprivileged_userfaultfd=1',
-                              '• Linux memory: userfaultfd disabled (using SIGSEGV) — optional: sudo sysctl -w vm.unprivileged_userfaultfd=1')
+            mmc = linux_max_map_count()
+            if mmc is not None and mmc >= MIN_LINUX_MAX_MAP_COUNT:
+                linux_mem = _('✓ Memória Linux: vm.max_map_count = {} (rastreamento SIGSEGV)',
+                              '✓ Linux memory: vm.max_map_count = {} (SIGSEGV tracking)').format(mmc)
+            elif mmc is not None:
+                linux_mem = _('⚠ Memória Linux: vm.max_map_count = {} (baixo — recomendado: sudo sysctl -w vm.max_map_count=1048576)',
+                              '⚠ Linux memory: vm.max_map_count = {} (low — recommended: sudo sysctl -w vm.max_map_count=1048576)').format(mmc)
             else:
                 linux_mem = ''
             pairs.append(('linux_mem', linux_mem))
@@ -3006,13 +3012,11 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
                'The Saves page keeps a backup every time the game closes: import the .zip from before the problem. '
                'For another PC, export the saves and import them there.'),
              [(_('Saves', 'Saves'), lambda: self.show('saves'), False)]),
+            (_('Atualizar o port', 'Updating the port'),
+             _('O launcher procura versões novas ao abrir. Saves, cache de shaders e sotc.ini são mantidos.',
+               'The launcher looks for new versions when it starts. Saves, shader cache and sotc.ini are kept.'),
+             [(_('Procurar atualização', 'Check for updates'), lambda: self.check_updates(True), False)]),
         ]
-        # sotc_update.py installs the Windows release, and on Linux replaces the AppImage it runs from.
-        if IS_WINDOWS or sotc_update.running_appimage():
-            topics.append((_('Atualizar o port', 'Updating the port'),
-                           _('O launcher procura versões novas ao abrir. Saves, cache de shaders e sotc.ini são mantidos.',
-                             'The launcher looks for new versions when it starts. Saves, shader cache and sotc.ini are kept.'),
-                           [(_('Procurar atualização', 'Check for updates'), lambda: self.check_updates(True), False)]))
         f.columnconfigure(0, weight=1)
         for k, (title, text, actions) in enumerate(topics):
             card = ttk.Frame(f, style='Card.TFrame', padding=(self.px(18), self.px(14)))
@@ -4267,11 +4271,162 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
 
         def work():
             try:
-                release, error = sotc_update.latest_release(), None
+                release, error = sotc_update.latest_release(port_dir=PORT_DIR), None
             except Exception as problem:  # offline or rate-limited: only a manual check says so
                 release, error = None, problem
             self.ui_calls.put(lambda: self.offer_update(release, error, manual))
         threading.Thread(target=work, daemon=True).start()
+
+    def dismiss_update_banner(self, skip=False):
+        if skip and self.pending_update:
+            self.app['skip_version'] = self.pending_update['version']
+        if self.update_banner is not None:
+            try:
+                self.update_banner.destroy()
+            except Exception:
+                pass
+            self.update_banner = None
+
+    def show_update_banner(self, release):
+        tk, ttk = self.tk, self.ttk
+        self.dismiss_update_banner()
+        banner = tk.Frame(self.right_pane, bg='#1e1a12')
+        banner.pack(fill='x', side='top', before=self.content)
+        row = tk.Frame(banner, bg='#1e1a12')
+        row.pack(fill='x', padx=self.px(20), pady=self.px(8))
+        msg = _('Nova versão disponível: v{} (atual: v{})',
+                'New version available: v{} (current: v{})').format(release['version'], VERSION)
+        tk.Label(row, text=msg, bg='#1e1a12', fg='#e0b866',
+                 font=(ui_font(), 10, 'bold')).pack(side='left', fill='x', expand=True)
+        tk.Button(row, text=_('Atualizar agora', 'Update now'), bg=GOLD, fg=BG,
+                  activebackground=theme.GOLD_LIGHT, activeforeground=BG, relief='flat', bd=0,
+                  padx=self.px(12), pady=self.px(4), font=(ui_font(), 9, 'bold'), cursor='hand2',
+                  command=lambda: self.install_update(release)).pack(side='left', padx=(self.px(8), 0))
+        ttk.Button(row, text=_('Ver novidades', 'Release notes'),
+                   command=lambda: self.show_update_dialog(release)).pack(side='left', padx=(self.px(6), 0))
+        ttk.Button(row, text='✕', width=3,
+                   command=lambda: self.dismiss_update_banner(skip=True)).pack(side='left', padx=(self.px(6), 0))
+        tk.Frame(banner, bg=GOLD, height=1).pack(fill='x')
+        self.update_banner = banner
+
+    def show_update_dialog(self, release):
+        tk, ttk = self.tk, self.ttk
+        win = tk.Toplevel(self.root)
+        win.title(_('Atualização disponível', 'Update available'))
+        win.configure(bg=PANEL)
+        win.transient(self.root)
+        win.grab_set()
+        win.geometry(f'{self.px(560)}x{self.px(420)}')
+        win.minsize(self.px(440), self.px(320))
+        body = ttk.Frame(win, padding=self.px(20))
+        body.pack(fill='both', expand=True)
+        head = _('Há uma versão nova: v{new} (você tem v{cur})',
+                 'A new version is available: v{new} (you have v{cur})').format(
+            new=release['version'], cur=VERSION)
+        ttk.Label(body, text=head, style='Section.TLabel').pack(anchor='w')
+        size_mb = max(1, (release.get('size') or 0) >> 20) if release.get('size') else '?'
+        info = _('Pacote: {asset} ({size} MB) — Saves, cache de shaders e sotc.ini são mantidos.',
+                 'Package: {asset} ({size} MB) — Saves, shader cache and sotc.ini are kept.').format(
+            asset=release.get('asset_name') or sotc_update.ASSET_NAME, size=size_mb)
+        ttk.Label(body, text=info, style='Muted.TLabel',
+                  wraplength=self.px(510), justify='left').pack(anchor='w', pady=(self.px(4), self.px(10)))
+        notes_frame = ttk.Frame(body)
+        notes_frame.pack(fill='both', expand=True)
+        notes_text = tk.Text(notes_frame, wrap='word', bg=SURFACE, fg=TEXT, relief='flat',
+                             borderwidth=0, highlightthickness=1, highlightbackground=LINE,
+                             font=(ui_font(), 9), padx=self.px(10), pady=self.px(8))
+        scroll = ttk.Scrollbar(notes_frame, orient='vertical', command=notes_text.yview)
+        notes_text.configure(yscrollcommand=scroll.set)
+        notes_text.pack(side='left', fill='both', expand=True)
+        scroll.pack(side='right', fill='y')
+        notes = sotc_update.notes_for(release['notes'], LANG != 'pt') or _(
+            'Sem notas de lançamento.', 'No release notes.')
+        notes_text.insert('1.0', notes)
+        notes_text.configure(state='disabled')
+        btns = ttk.Frame(body)
+        btns.pack(fill='x', pady=(self.px(12), 0))
+        can_install = sotc_update.can_update(PORT_DIR)
+
+        def on_accept():
+            win.destroy()
+            if can_install:
+                self.install_update(release)
+            else:
+                open_external(release['page'])
+
+        def on_later():
+            self.app['skip_version'] = release['version']
+            win.destroy()
+
+        btn_label = _('Baixar e instalar agora', 'Download and install now') if can_install else _(
+            'Abrir no GitHub', 'Open on GitHub')
+        ttk.Button(btns, text=btn_label, style='Card.Accent.TButton',
+                   command=on_accept).pack(side='right')
+        ttk.Button(btns, text=_('Depois', 'Later'), command=on_later).pack(side='right', padx=(0, self.px(8)))
+
+    def _open_progress_dialog(self, version, cancel_event):
+        tk, ttk = self.tk, self.ttk
+        self._close_progress_dialog()
+        win = tk.Toplevel(self.root)
+        win.title(_('Atualizando para v{}', 'Updating to v{}').format(version))
+        win.configure(bg=PANEL)
+        win.transient(self.root)
+        win.resizable(False, False)
+        frame = ttk.Frame(win, padding=self.px(20))
+        frame.pack(fill='both', expand=True)
+        lbl = ttk.Label(frame, text=_('Conectando ao GitHub…', 'Connecting to GitHub…'),
+                        wraplength=self.px(380), justify='left')
+        lbl.pack(anchor='w', pady=(0, self.px(10)))
+        bar = ttk.Progressbar(frame, orient='horizontal', mode='determinate',
+                              length=self.px(380), maximum=100, style='Gold.Horizontal.TProgressbar')
+        bar.pack(fill='x', pady=(0, self.px(12)))
+        cancel_btn = ttk.Button(frame, text=_('Cancelar', 'Cancel'))
+
+        def do_cancel():
+            cancel_event.set()
+            cancel_btn.configure(state='disabled', text=_('Cancelando…', 'Cancelling…'))
+            lbl.configure(text=_('Cancelando…', 'Cancelling…'))
+
+        cancel_btn.configure(command=do_cancel)
+        cancel_btn.pack(anchor='e')
+        win.protocol('WM_DELETE_WINDOW', do_cancel)
+        self.update_dialog = (win, lbl, bar, cancel_btn)
+
+    def _set_progress_dialog(self, text, percent=None, indeterminate=False):
+        if not self.update_dialog:
+            return
+        win, lbl, bar, _btn = self.update_dialog
+        try:
+            if not win.winfo_exists():
+                return
+            lbl.configure(text=text)
+            if indeterminate:
+                if str(bar.cget('mode')) != 'indeterminate':
+                    bar.configure(mode='indeterminate')
+                    bar.start(12)
+            else:
+                if str(bar.cget('mode')) != 'determinate':
+                    bar.stop()
+                    bar.configure(mode='determinate', maximum=100)
+                if percent is not None:
+                    bar['value'] = max(0, min(100, percent))
+        except Exception:
+            pass
+
+    def _close_progress_dialog(self):
+        if not self.update_dialog:
+            return
+        win, _lbl, bar, _btn = self.update_dialog
+        self.update_dialog = None
+        try:
+            bar.stop()
+        except Exception:
+            pass
+        try:
+            if win.winfo_exists():
+                win.destroy()
+        except Exception:
+            pass
 
     def offer_update(self, release, error, manual):
         self.updating = False
@@ -4291,54 +4446,83 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
                 self.messagebox.showinfo('Shadow of the Colossus', _(
                     'Você já tem a versão mais recente (v{}).', 'You have the latest version (v{}).').format(VERSION))
             return
+        self.pending_update = release
         if not manual and release['version'] == self.app.get('skip_version'):
             return
-        notes = sotc_update.notes_for(release['notes'], LANG != 'pt')  # other languages fall back to English
-        if len(notes) > 900:
-            notes = notes[:900].rsplit('\n', 1)[0] + '\n…'
-        question = _('Há uma versão nova: v{new} (você tem v{cur}).\n\n{notes}\n\n',
-                     'A new version is available: v{new} (you have v{cur}).\n\n{notes}\n\n').format(
-            new=release['version'], cur=VERSION, notes=notes)
-        if not FROZEN:  # running from the sources: nothing to replace, show the release
-            if self.messagebox.askyesno('Shadow of the Colossus', question + _('Abrir a página?', 'Open the page?')):
-                open_external(release['page'])
-            return
-        if self.messagebox.askyesno('Shadow of the Colossus', question + _(
-                'Baixar e instalar agora? Saves, cache de shaders e sotc.ini são mantidos, e o lançador abre '
-                'de novo sozinho.',
-                'Download and install now? Saves, shader cache and sotc.ini are kept, and the launcher opens '
-                'again by itself.')):
-            self.install_update(release)
-        else:
-            self.app['skip_version'] = release['version']  # no question at startup for this one again
+        self.show_update_banner(release)
+        if manual:
+            self.show_update_dialog(release)
 
     def install_update(self, release):
         if self.process:
             self.messagebox.showinfo('Shadow of the Colossus', _('Feche o jogo antes de atualizar.',
                                                                  'Close the game before updating.'))
             return
+        if not sotc_update.can_update(PORT_DIR):
+            open_external(release['page'])
+            return
+        writable, target = sotc_update.is_writable_target(PORT_DIR)
+        if not writable:
+            if self.messagebox.askyesno('Shadow of the Colossus', _(
+                    'O destino de instalação não tem permissão de escrita:\n{target}\n\n'
+                    'Mova o jogo/AppImage para sua pasta de usuário ou baixe manualmente no GitHub. Abrir a página?',
+                    'The install location is not writable:\n{target}\n\n'
+                    'Move the game/AppImage to your user folder or download manually from GitHub. '
+                    'Open the release page?').format(target=target)):
+                open_external(release['page'])
+            return
         self.updating = True
         self.play_button.configure(state='disabled')
+        self.update_cancel = threading.Event()
+        self._open_progress_dialog(release['version'], self.update_cancel)
 
         def progress(done, total):
+            pct = (100.0 * done / total) if total else None
             text = _('Baixando a atualização: {} de {} MB', 'Downloading the update: {} of {} MB').format(
                 done >> 20, (total >> 20) or '?')
-            self.ui_calls.put(lambda: self.status.configure(text=text, fg=GOLD))
+            self.ui_calls.put(lambda t=text, p=pct: (
+                self.status.configure(text=t, fg=GOLD),
+                self._set_progress_dialog(t, percent=p, indeterminate=(p is None)),
+            ))
+
+        def stage(kind):
+            if kind == 'verify':
+                text = _('Verificando integridade (SHA-256)…', 'Verifying integrity (SHA-256)…')
+            else:
+                text = _('Extraindo arquivos…', 'Extracting files…')
+            self.ui_calls.put(lambda t=text: (
+                self.status.configure(text=t, fg=GOLD),
+                self._set_progress_dialog(t, indeterminate=True),
+            ))
 
         def work():
             try:
-                new_root, error = sotc_update.download(release, sotc_update.update_dir_for(PORT_DIR),
-                                                       progress), None
+                new_root, error = sotc_update.download(
+                    release, sotc_update.update_dir_for(PORT_DIR),
+                    progress=progress, cancel_event=self.update_cancel, stage=stage), None
             except Exception as problem:
                 new_root, error = None, problem
             self.ui_calls.put(lambda: self.finish_update(new_root, error))
         threading.Thread(target=work, daemon=True).start()
 
     def finish_update(self, new_root, error):
+        if isinstance(error, sotc_update.UpdateCancelled):
+            self._close_progress_dialog()
+            self.updating = False
+            self.refresh_status()
+            self.status.configure(text=_('Atualização cancelada.', 'Update cancelled.'), fg=MUTED)
+            return
         if not error:
+            self._set_progress_dialog(_('Instalando e reiniciando…', 'Installing and restarting…'),
+                                      indeterminate=True)
             try:
-                if sotc_update.running_appimage():  # Linux: the new AppImage replaces this one
+                if sotc_update.running_appimage():
                     sotc_update.apply_appimage(new_root)
+                elif sotc_update.running_portable_linux(PORT_DIR):
+                    bundle = sotc_update.running_portable_linux(PORT_DIR)
+                    if not sotc_update.apply_tarball(new_root, bundle):
+                        raise RuntimeError(_('Não foi possível aplicar a atualização no pacote portátil.',
+                                             'Could not apply the update to the portable bundle.'))
                 else:
                     sotc_update.start_applier(new_root, PORT_DIR)
             except Exception as problem:
@@ -4348,11 +4532,13 @@ class Launcher(sotc_search.SearchMixin, sotc_pad.PadMixin):
                       'the connection to GitHub could not be verified. Download it manually from:\n{}').format(
                 sotc_update.RELEASES_PAGE)
         if error:
+            self._close_progress_dialog()
             self.updating = False
             self.refresh_status()
             self.messagebox.showerror('Shadow of the Colossus', _(
                 'A atualização não foi instalada:\n{}', 'The update was not installed:\n{}').format(error))
             return
+        self.dismiss_update_banner()
         self.status.configure(text=_('Instalando a atualização…', 'Installing the update…'), fg=GOLD)
         self.root.after(300, self.close)  # the applier waits for this process to end
 
@@ -4521,7 +4707,7 @@ def main():
     if args and args[0] == '--update-now':
         attach_stdio()
         try:
-            release = sotc_update.latest_release()
+            release = sotc_update.latest_release(port_dir=PORT_DIR)
             if not sotc_update.is_newer(release, VERSION):
                 print(f'up to date (v{VERSION}, latest {release and release["version"]})')
                 sys.exit(0)
@@ -4535,6 +4721,9 @@ def main():
             sys.exit(1)
         if sotc_update.running_appimage():
             sotc_update.apply_appimage(new_root)
+        elif sotc_update.running_portable_linux(PORT_DIR):
+            if not sotc_update.apply_tarball(new_root, sotc_update.running_portable_linux(PORT_DIR)):
+                sys.exit(1)
         elif FROZEN:
             sotc_update.start_applier(new_root, PORT_DIR)
         sys.exit(0)

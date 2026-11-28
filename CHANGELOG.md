@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.80.0 — 2026-11-28
+- 🔄 **Auto-updater completo no launcher (Linux AppImage, `.tar.gz` portátil e Windows `.zip`)**: verifica novas releases do GitHub ao abrir ou sob demanda (*Procurar atualização*), exibe banner no topo, janela rolável com notas da versão e diálogo de progresso com barra e botão *Cancelar*. Valida tamanho, **SHA-256** e integridade do pacote, faz substituição atômica com backup e rollback automático em caso de falha, mantendo saves, caches de shaders e `sotc.ini`.
+- ⚡ **Otimizações de memória e travas no Linux (Fase 3)**:
+  - `protect_fast()` lock-free no Linux (`-99,9%` de bloqueios de leitura em `gpu_protect` no Ryzen 5 5500) e orçamento LRU seguro na GPU para `SOTC_PC_MEMORY` (`pc_memory_mode: auto` mantém desligado abaixo de 24 GB de RAM).
+  - `Common::SharedFirstMutex` lock-free para leitores com bit `kWriterBit` (elimina contenção de mutex em tempestades de faltas sem starvation de `MapMemory`/`UnmapMemory`), `StackLock` atômico no Linux com fast-path por faixa e cache `region_direct` de `1024` slots com hash XOR (`-41% a -73%` menos misses e `-73% a -86%` menos buscas na tabela de regiões).
+- 🛠️ **Polimento e diagnóstico Linux**: painel *Verificação* reporta `vm.max_map_count` + rastreamento `SIGSEGV`, log `SOTC_PIN=%c` corrigido, controles de `pc_memory_mode`/`linux_pin` no launcher (incluindo correção da tradução russa) e harness A/B `tools/linux_bench_ab.sh`.
+
+### English
+- 🔄 **Full built-in launcher auto-updater (Linux AppImage, portable `.tar.gz`, and Windows `.zip`)**: checks GitHub releases on startup or via *Check for updates*, displays a non-intrusive top update banner, scrollable release-notes dialog, and a cancellable progress bar dialog. Verifies download size, **SHA-256**, and archive/AppImage integrity, replaces files atomically with backup and automatic rollback on failure, and keeps saves, shader caches, and `sotc.ini`.
+- ⚡ **Linux memory & lock optimizations (Phase 3)**:
+  - Lock-free Linux `protect_fast()` (`-99.9%` reader waits in `gpu_protect` on Ryzen 5 5500) and GPU-safe LRU chunk budget for `SOTC_PC_MEMORY` (`pc_memory_mode: auto` stays off below 24 GB RAM).
+  - Starvation-free lock-free reader fast path in `Common::SharedFirstMutex`, atomic Linux `StackLock` with bounding-box fast path, and `1024`-slot XOR-hashed `region_direct` cache (`-41% to -73%` fewer misses and `-73% to -86%` fewer region table lookups).
+- 🛠️ **Linux polish & diagnostics**: *Check* panel reports `vm.max_map_count` + `SIGSEGV` tracking accurately, `SOTC_PIN=%c` log fixed, launcher controls for `pc_memory_mode`/`linux_pin` (plus Russian i18n fix), and `tools/linux_bench_ab.sh` A/B harness.
+
 ## 0.78 — 2026-11-25
 - ⚡ **Threads da GPU em núcleos próprios em processadores com SMT** (#464, SotC-Work): em CPUs com SMT e 6 ou mais núcleos (Ryzen 5 5600X, i5-12400F...), o draw, o processador de comandos e o gravador ficam cada um num núcleo físico só deles, longe dos workers do jogo (+6–11% no 5600X do autor). Desligado em CPUs híbridas (Intel 12ª geração e acima com núcleos E); `SOTC_PIN=0` desliga, `=1` força. Também: queda rara no alocador do jogo (`0x499cc`) evitada, e o jogo não fecha mais quando o Windows recusa criar uma thread.
 - ⚡ **Thread de desenho mais leve** (Lukto02, do fork do Lucas-blip-png): desenhos que repetem o mesmo estado não calculam mais um hash nem copiam os dados do shader a cada operação (`SOTC_DRAWREPLAY=0` volta o antigo). Junto, a revisão do reaproveitamento de descritores (`SOTC_FAST_BIND`): ele não reaproveita mais um bind quando a memória mudou durante o bind ou quando um passo auxiliar trocou os descritores. Conferido em 45 milhões de comparações sem nenhuma diferença.

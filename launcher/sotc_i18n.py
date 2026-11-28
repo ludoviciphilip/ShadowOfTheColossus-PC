@@ -1421,3 +1421,115 @@ TRANSLATIONS['es']['Prende threads pesadas da GPU em núcleos físicos exclusivo
 TRANSLATIONS['zh']['Prende threads pesadas da GPU em núcleos físicos exclusivos (deixando o irmão SMT vazio) quando o jogo passa de 25 FPS. No Linux costuma empatar ou perder no desktop ocioso com 6 núcleos; teste em 1, 2 ou 3 núcleos.'] = '当帧率超过 25 FPS 时，将繁重的 GPU 线程绑定到独占物理核心（保留 SMT 超线程空闲）。在空闲的 6 核 Linux 桌面上通常持平或略慢；可测试 1、2 或 3 个核心。'
 TRANSLATIONS['ko']['Prende threads pesadas da GPU em núcleos físicos exclusivos (deixando o irmão SMT vazio) quando o jogo passa de 25 FPS. No Linux costuma empatar ou perder no desktop ocioso com 6 núcleos; teste em 1, 2 ou 3 núcleos.'] = '게임이 25 FPS를 넘으면 무거운 GPU 스레드를 전용 물리 코어에 고정합니다(SMT 형제 코어 비움). 유휴 상태의 6코어 Linux 데스크톱에서는 보통 비슷하거나 약간 느릴 수 있어 1, 2 또는 3코어로 테스트해 보세요.'
 TRANSLATIONS['ru']['Prende threads pesadas da GPU em núcleos físicos exclusivos (deixando o irmão SMT vazio) quando o jogo passa de 25 FPS. No Linux costuma empatar ou perder no desktop ocioso com 6 núcleos; teste em 1, 2 ou 3 núcleos.'] = 'Закрепляет тяжёлые потоки GPU за выделенными физическими ядрами (оставляя второй поток SMT свободным) при частоте выше 25 FPS. На 6-ядерном ПК под Linux в простое результат часто равен планировщику или чуть ниже; проверьте 1, 2 или 3 ядра.'
+
+# Accurate Linux vm.max_map_count + SIGSEGV diagnostic status.
+TRANSLATIONS['es']['✓ Memória Linux: vm.max_map_count = {} (rastreamento SIGSEGV)'] = '✓ Memoria Linux: vm.max_map_count = {} (seguimiento SIGSEGV)'
+TRANSLATIONS['zh']['✓ Memória Linux: vm.max_map_count = {} (rastreamento SIGSEGV)'] = '✓ Linux 内存：vm.max_map_count = {}（SIGSEGV 追踪）'
+TRANSLATIONS['ko']['✓ Memória Linux: vm.max_map_count = {} (rastreamento SIGSEGV)'] = '✓ Linux 메모리: vm.max_map_count = {} (SIGSEGV 추적)'
+TRANSLATIONS['ru']['✓ Memória Linux: vm.max_map_count = {} (rastreamento SIGSEGV)'] = '✓ Память Linux: vm.max_map_count = {} (отслеживание SIGSEGV)'
+
+TRANSLATIONS['es']['⚠ Memória Linux: vm.max_map_count = {} (baixo — recomendado: sudo sysctl -w vm.max_map_count=1048576)'] = '⚠ Memoria Linux: vm.max_map_count = {} (bajo — recomendado: sudo sysctl -w vm.max_map_count=1048576)'
+TRANSLATIONS['zh']['⚠ Memória Linux: vm.max_map_count = {} (baixo — recomendado: sudo sysctl -w vm.max_map_count=1048576)'] = '⚠ Linux 内存：vm.max_map_count = {}（偏低 — 建议：sudo sysctl -w vm.max_map_count=1048576）'
+TRANSLATIONS['ko']['⚠ Memória Linux: vm.max_map_count = {} (baixo — recomendado: sudo sysctl -w vm.max_map_count=1048576)'] = '⚠ Linux 메모리: vm.max_map_count = {} (낮음 — 권장: sudo sysctl -w vm.max_map_count=1048576)'
+TRANSLATIONS['ru']['⚠ Memória Linux: vm.max_map_count = {} (baixo — recomendado: sudo sysctl -w vm.max_map_count=1048576)'] = '⚠ Память Linux: vm.max_map_count = {} (низкий — рекомендуется: sudo sysctl -w vm.max_map_count=1048576)'
+
+# Auto-updater banner, release-notes dialog, and progress strings.
+TRANSLATIONS['es']['Nova versão disponível: v{} (atual: v{})'] = 'Nueva versión disponible: v{} (actual: v{})'
+TRANSLATIONS['zh']['Nova versão disponível: v{} (atual: v{})'] = '发现新版本：v{}（当前：v{}）'
+TRANSLATIONS['ko']['Nova versão disponível: v{} (atual: v{})'] = '새 버전 사용 가능: v{} (현재: v{})'
+TRANSLATIONS['ru']['Nova versão disponível: v{} (atual: v{})'] = 'Доступна новая версия: v{} (текущая: v{})'
+
+TRANSLATIONS['es']['Atualizar agora'] = 'Actualizar ahora'
+TRANSLATIONS['zh']['Atualizar agora'] = '立即更新'
+TRANSLATIONS['ko']['Atualizar agora'] = '지금 업데이트'
+TRANSLATIONS['ru']['Atualizar agora'] = 'Обновить сейчас'
+
+TRANSLATIONS['es']['Ver novidades'] = 'Ver novedades'
+TRANSLATIONS['zh']['Ver novidades'] = '查看更新日志'
+TRANSLATIONS['ko']['Ver novidades'] = '변경 사항 보기'
+TRANSLATIONS['ru']['Ver novidades'] = 'Что нового'
+
+TRANSLATIONS['es']['Atualização disponível'] = 'Actualización disponible'
+TRANSLATIONS['zh']['Atualização disponível'] = '有可用更新'
+TRANSLATIONS['ko']['Atualização disponível'] = '업데이트 가능'
+TRANSLATIONS['ru']['Atualização disponível'] = 'Доступно обновление'
+
+TRANSLATIONS['es']['Há uma versão nova: v{new} (você tem v{cur})'] = 'Hay una nueva versión: v{new} (tienes v{cur})'
+TRANSLATIONS['zh']['Há uma versão nova: v{new} (você tem v{cur})'] = '发现新版本：v{new}（当前为 v{cur}）'
+TRANSLATIONS['ko']['Há uma versão nova: v{new} (você tem v{cur})'] = '새 버전이 있습니다: v{new} (현재 v{cur})'
+TRANSLATIONS['ru']['Há uma versão nova: v{new} (você tem v{cur})'] = 'Доступна новая версия: v{new} (установлена v{cur})'
+
+TRANSLATIONS['es']['Pacote: {asset} ({size} MB) — Saves, cache de shaders e sotc.ini são mantidos.'] = 'Paquete: {asset} ({size} MB) — Se conservan partidas guardadas, caché de shaders y sotc.ini.'
+TRANSLATIONS['zh']['Pacote: {asset} ({size} MB) — Saves, cache de shaders e sotc.ini são mantidos.'] = '安装包：{asset} ({size} MB) — 存档、着色器缓存和 sotc.ini 将保留。'
+TRANSLATIONS['ko']['Pacote: {asset} ({size} MB) — Saves, cache de shaders e sotc.ini são mantidos.'] = '패키지: {asset} ({size} MB) — 저장 데이터, 셰이더 캐시 및 sotc.ini는 유지됩니다.'
+TRANSLATIONS['ru']['Pacote: {asset} ({size} MB) — Saves, cache de shaders e sotc.ini são mantidos.'] = 'Пакет: {asset} ({size} MB) — сохранения, кэш шейдеров и sotc.ini сохраняются.'
+
+TRANSLATIONS['es']['Sem notas de lançamento.'] = 'Sin notas de lanzamiento.'
+TRANSLATIONS['zh']['Sem notas de lançamento.'] = '暂无发行说明。'
+TRANSLATIONS['ko']['Sem notas de lançamento.'] = '릴리스 노트가 없습니다.'
+TRANSLATIONS['ru']['Sem notas de lançamento.'] = 'Примечания к выпуску отсутствуют.'
+
+TRANSLATIONS['es']['Baixar e instalar agora'] = 'Descargar e instalar ahora'
+TRANSLATIONS['zh']['Baixar e instalar agora'] = '立即下载并安装'
+TRANSLATIONS['ko']['Baixar e instalar agora'] = '지금 다운로드 및 설치'
+TRANSLATIONS['ru']['Baixar e instalar agora'] = 'Скачать и установить'
+
+TRANSLATIONS['es']['Abrir no GitHub'] = 'Abrir en GitHub'
+TRANSLATIONS['zh']['Abrir no GitHub'] = '在 GitHub 上打开'
+TRANSLATIONS['ko']['Abrir no GitHub'] = 'GitHub에서 열기'
+TRANSLATIONS['ru']['Abrir no GitHub'] = 'Открыть на GitHub'
+
+TRANSLATIONS['es']['Depois'] = 'Después'
+TRANSLATIONS['zh']['Depois'] = '稍后'
+TRANSLATIONS['ko']['Depois'] = '나중에'
+TRANSLATIONS['ru']['Depois'] = 'Позже'
+
+TRANSLATIONS['es']['O destino de instalação não tem permissão de escrita:\n{target}\n\nMova o jogo/AppImage para sua pasta de usuário ou baixe manualmente no GitHub. Abrir a página?'] = 'La ruta de instalación no tiene permiso de escritura:\n{target}\n\nMueve el juego/AppImage a tu carpeta de usuario o descárgalo manualmente en GitHub. ¿Abrir la página?'
+TRANSLATIONS['zh']['O destino de instalação não tem permissão de escrita:\n{target}\n\nMova o jogo/AppImage para sua pasta de usuário ou baixe manualmente no GitHub. Abrir a página?'] = '安装目标目录没有写入权限：\n{target}\n\n请将游戏/AppImage 移动到用户目录，或前往 GitHub 手动下载。是否打开页面？'
+TRANSLATIONS['ko']['O destino de instalação não tem permissão de escrita:\n{target}\n\nMova o jogo/AppImage para sua pasta de usuário ou baixe manualmente no GitHub. Abrir a página?'] = '설치 위치에 쓰기 권한이 없습니다:\n{target}\n\n게임/AppImage를 사용자 폴더로 옮기거나 GitHub에서 수동으로 다운로드하세요. 페이지를 열까요?'
+TRANSLATIONS['ru']['O destino de instalação não tem permissão de escrita:\n{target}\n\nMova o jogo/AppImage para sua pasta de usuário ou baixe manualmente no GitHub. Abrir a página?'] = 'Каталог установки недоступен для записи:\n{target}\n\nПереместите игру/AppImage в домашнюю папку или скачайте вручную с GitHub. Открыть страницу?'
+
+TRANSLATIONS['es']['Atualizando para v{}'] = 'Actualizando a v{}'
+TRANSLATIONS['zh']['Atualizando para v{}'] = '正在更新至 v{}'
+TRANSLATIONS['ko']['Atualizando para v{}'] = 'v{}(으)로 업데이트 중'
+TRANSLATIONS['ru']['Atualizando para v{}'] = 'Обновление до v{}'
+
+TRANSLATIONS['es']['Conectando ao GitHub…'] = 'Conectando a GitHub…'
+TRANSLATIONS['zh']['Conectando ao GitHub…'] = '正在连接 GitHub…'
+TRANSLATIONS['ko']['Conectando ao GitHub…'] = 'GitHub에 연결 중…'
+TRANSLATIONS['ru']['Conectando ao GitHub…'] = 'Подключение к GitHub…'
+
+TRANSLATIONS['es']['Verificando integridade (SHA-256)…'] = 'Verificando integridad (SHA-256)…'
+TRANSLATIONS['zh']['Verificando integridade (SHA-256)…'] = '正在校验完整性 (SHA-256)…'
+TRANSLATIONS['ko']['Verificando integridade (SHA-256)…'] = '무결성 확인 중 (SHA-256)…'
+TRANSLATIONS['ru']['Verificando integridade (SHA-256)…'] = 'Проверка целостности (SHA-256)…'
+
+TRANSLATIONS['es']['Extraindo arquivos…'] = 'Extrayendo archivos…'
+TRANSLATIONS['zh']['Extraindo arquivos…'] = '正在解压文件…'
+TRANSLATIONS['ko']['Extraindo arquivos…'] = '파일 압축 해제 중…'
+TRANSLATIONS['ru']['Extraindo arquivos…'] = 'Распаковка файлов…'
+
+TRANSLATIONS['es']['Instalando e reiniciando…'] = 'Instalando y reiniciando…'
+TRANSLATIONS['zh']['Instalando e reiniciando…'] = '正在安装并重启…'
+TRANSLATIONS['ko']['Instalando e reiniciando…'] = '설치 및 재시작 중…'
+TRANSLATIONS['ru']['Instalando e reiniciando…'] = 'Установка и перезапуск…'
+
+TRANSLATIONS['es']['Cancelar'] = 'Cancelar'
+TRANSLATIONS['zh']['Cancelar'] = '取消'
+TRANSLATIONS['ko']['Cancelar'] = '취소'
+TRANSLATIONS['ru']['Cancelar'] = 'Отмена'
+
+TRANSLATIONS['es']['Cancelando…'] = 'Cancelando…'
+TRANSLATIONS['zh']['Cancelando…'] = '正在取消…'
+TRANSLATIONS['ko']['Cancelando…'] = '취소 중…'
+TRANSLATIONS['ru']['Cancelando…'] = 'Отмена…'
+
+TRANSLATIONS['es']['Atualização cancelada.'] = 'Actualización cancelada.'
+TRANSLATIONS['zh']['Atualização cancelada.'] = '更新已取消。'
+TRANSLATIONS['ko']['Atualização cancelada.'] = '업데이트가 취소되었습니다.'
+TRANSLATIONS['ru']['Atualização cancelada.'] = 'Обновление отменено.'
+
+TRANSLATIONS['es']['Não foi possível aplicar a atualização no pacote portátil.'] = 'No se pudo aplicar la actualización al paquete portátil.'
+TRANSLATIONS['zh']['Não foi possível aplicar a atualização no pacote portátil.'] = '无法将更新应用到便携包。'
+TRANSLATIONS['ko']['Não foi possível aplicar a atualização no pacote portátil.'] = '포터블 패키지에 업데이트를 적용할 수 없습니다.'
+TRANSLATIONS['ru']['Não foi possível aplicar a atualização no pacote portátil.'] = 'Не удалось установить обновление в портативный пакет.'

@@ -92,12 +92,43 @@ struct StackLock {
     bool try_lock() { return TryAcquireSRWLockExclusive(&l) != 0; }
     void unlock() { ReleaseSRWLockExclusive(&l); }
 #else
-    std::shared_mutex m;
-    void lock_shared() { m.lock_shared(); }
-    bool try_lock_shared() { return m.try_lock_shared(); }
-    void unlock_shared() { m.unlock_shared(); }
-    bool try_lock() { return m.try_lock(); }
-    void unlock() { m.unlock(); }
+    std::atomic<s32> state{0};
+    void lock_shared() {
+        s32 s = state.load(std::memory_order_relaxed);
+        if (s >= 0 &&
+            state.compare_exchange_weak(s, s + 1, std::memory_order_acquire,
+                                        std::memory_order_relaxed)) {
+            return;
+        }
+        for (u32 spin = 0;; ++spin) {
+            s = state.load(std::memory_order_relaxed);
+            if (s >= 0 &&
+                state.compare_exchange_weak(s, s + 1, std::memory_order_acquire,
+                                            std::memory_order_relaxed)) {
+                return;
+            }
+            if (spin < 64) {
+#if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#endif
+            } else {
+                std::this_thread::yield();
+            }
+        }
+    }
+    bool try_lock_shared() {
+        s32 s = state.load(std::memory_order_relaxed);
+        return s >= 0 &&
+               state.compare_exchange_weak(s, s + 1, std::memory_order_acquire,
+                                           std::memory_order_relaxed);
+    }
+    void unlock_shared() { state.fetch_sub(1, std::memory_order_release); }
+    bool try_lock() {
+        s32 expected = 0;
+        return state.compare_exchange_strong(expected, -1, std::memory_order_acquire,
+                                             std::memory_order_relaxed);
+    }
+    void unlock() { state.store(0, std::memory_order_release); }
 #endif
 };
 StackLock g_guest_stacks_mutex;
@@ -132,6 +163,17 @@ std::unique_lock<StackLock> LockStacksExclusive() {
 // Reference counted: the margin below one stack often covers a neighbouring stack (games pack
 // fiber stacks back to back), so finalizing one must not drop the other's protection.
 boost::icl::interval_map<VAddr, u32> g_guest_stacks;
+VAddr g_guest_stacks_lo = std::numeric_limits<VAddr>::max();
+VAddr g_guest_stacks_hi = 0;
+void UpdateGuestStackBoundsLocked() {
+    if (g_guest_stacks.empty()) {
+        g_guest_stacks_lo = std::numeric_limits<VAddr>::max();
+        g_guest_stacks_hi = 0;
+    } else {
+        g_guest_stacks_lo = g_guest_stacks.begin()->first.lower();
+        g_guest_stacks_hi = g_guest_stacks.rbegin()->first.upper();
+    }
+}
 // Re-applies the tracker's protection to pages that stop being stack pages.
 std::function<void(VAddr, u64)> g_reapply_protection;
 // sotc (Linux): one-page queries for the loader's helper-thread read window (src/probe.c).
@@ -154,6 +196,7 @@ void RegisterGuestStack(VAddr address, u64 size) {
     {
         auto lk = LockStacksExclusive(); // in-flight SignalImpl::Protect calls hold it shared
         g_guest_stacks += std::make_pair(boost::icl::interval<VAddr>::right_open(begin, end), 1u);
+        UpdateGuestStackBoundsLocked();
     }
     // Protects that computed their ranges before the insert have finished their host protect
     // (they held the lock shared); later ones see the range. Make it accessible now.
@@ -170,6 +213,7 @@ void UnregisterGuestStack(VAddr address, u64 size) {
     {
         auto lk = LockStacksExclusive();
         g_guest_stacks -= std::make_pair(boost::icl::interval<VAddr>::right_open(begin, end), 1u);
+        UpdateGuestStackBoundsLocked();
     }
     // The pages were left accessible while they were a stack: give the tracker its protection
     // back, or CPU writes there would go unnoticed (pages still used by another stack stay).
@@ -184,16 +228,18 @@ void ForEachNonStackRange(VAddr address, u64 size, NonStackRangeFn func) {
         return;
     }
     boost::icl::interval_set<VAddr> ranges;
-    const auto window = boost::icl::interval<VAddr>::right_open(address, address + size);
     bool overlaps = false;
     {
         std::shared_lock lk{g_guest_stacks_mutex};
-        const auto [first, last] = g_guest_stacks.equal_range(window);
-        if (first != last) {
-            overlaps = true;
-            ranges += window;
-            for (auto it = first; it != last; ++it) {
-                ranges -= it->first;
+        if (address < g_guest_stacks_hi && address + size > g_guest_stacks_lo) {
+            const auto window = boost::icl::interval<VAddr>::right_open(address, address + size);
+            const auto [first, last] = g_guest_stacks.equal_range(window);
+            if (first != last) {
+                overlaps = true;
+                ranges += window;
+                for (auto it = first; it != last; ++it) {
+                    ranges -= it->first;
+                }
             }
         }
     }
@@ -720,8 +766,19 @@ struct SignalImpl : public PageManager::Impl {
         if (perms != Core::MemoryPermission::ReadWrite) {
             // Keep guest stacks accessible, only protect the rest of the range. sotc: the
             // registry stays locked (shared) across the host protect, see StackLock.
-            const auto window = boost::icl::interval<VAddr>::right_open(address, address + size);
             std::shared_lock lk{g_guest_stacks_mutex};
+            if (address + size <= g_guest_stacks_lo || address >= g_guest_stacks_hi) {
+                if (StackGuardMode() == 0) {
+                    lk.unlock();
+                }
+                impl.Protect(address, size, perms);
+                if (lk.owns_lock()) {
+                    lk.unlock();
+                }
+                clear_after();
+                return;
+            }
+            const auto window = boost::icl::interval<VAddr>::right_open(address, address + size);
             const auto [first, last] = g_guest_stacks.equal_range(window);
             if (first == last) {
                 // Common case, no stack in the range (and no interval set to allocate).

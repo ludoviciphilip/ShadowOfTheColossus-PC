@@ -1875,8 +1875,8 @@ static void *thread_placement_linux(void *unused) {
             }
             unsigned long long rest=0;
             for (int cpu=0;cpu<64;++cpu) if (CPU_ISSET(cpu,&others)) rest|=1ull<<cpu;
-            fprintf(stderr,"Runtime: thread placement (SOTC_PIN=%d): %d GPU thread(s) on logical CPUs [%s]; the rest on mask 0x%llx\n",
-                    pin_count,pin_count,cpus_buf,rest);
+            fprintf(stderr,"Runtime: thread placement (SOTC_PIN=%c): %d GPU thread(s) on logical CPUs [%s]; the rest on mask 0x%llx\n",
+                    mode[0],pin_count,cpus_buf,rest);
         }
     }
     return NULL;
