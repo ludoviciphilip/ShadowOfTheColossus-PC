@@ -1,5 +1,6 @@
 """Steam non-Steam shortcut and artwork integration tests (launcher/sotc_steam.py)."""
 import base64
+import os
 from pathlib import Path
 from paths import ROOT
 import sys
@@ -54,7 +55,8 @@ class SteamShortcutTests(unittest.TestCase):
         self.assertEqual(app_id, sotc_steam.steam_shortcut_appid(exe, 'Shadow of the Colossus'))
         self.assertNotEqual(app_id, sotc_steam.steam_shortcut_appid(exe + 'x', 'Shadow of the Colossus'))
 
-    def test_steam_launch_spec(self):
+    @unittest.skipIf(os.name == 'nt', 'POSIX path formatting uses / separators')
+    def test_steam_launch_spec_linux(self):
         exe, start_dir, opts = sotc_steam.steam_launch_spec(
             False, False, '/home/user/Games/SotC.AppImage', '/usr/bin/python3', Path('/src/sotc'))
         self.assertEqual(exe, '"/home/user/Games/SotC.AppImage"')
@@ -67,6 +69,7 @@ class SteamShortcutTests(unittest.TestCase):
         self.assertEqual(start_dir, '"/src/sotc"')
         self.assertEqual(opts, '"/src/sotc/launcher/sotc_launcher_win.py" --play')
 
+    def test_steam_launch_spec_windows(self):
         exe, start_dir, opts = sotc_steam.steam_launch_spec(
             True, True, '', r'C:\Games\SotC\SotC.exe', Path(r'C:\Games\SotC'))
         self.assertIn('SotC.exe', exe)

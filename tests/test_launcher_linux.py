@@ -1,4 +1,5 @@
 """Linux launcher behavior: SDL3 display parsing, refresh rate, monitor selection, memory/sysctl checks, and .desktop entries."""
+import os
 from pathlib import Path
 from paths import ROOT
 import sys
@@ -137,6 +138,7 @@ class LinuxDisplayTests(unittest.TestCase):
             self.assertIsNone(launcher.linux_max_map_count(mmc))
             self.assertIsNone(launcher.linux_max_map_count(Path(tmp) / 'missing'))
 
+    @unittest.skipIf(os.name == 'nt', 'Linux .desktop entry uses POSIX paths')
     def test_linux_desktop_entry(self):
         port = Path('/opt/My Games/SotC-PC')
         src_play = launcher._linux_desktop_entry(True, '', '/usr/bin/python3', port, None)
