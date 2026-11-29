@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.82.0 — 2026-11-29
+- ⚡ **Fim da tempestade de falhas de escrita no Linux**: `memset`/`memcpy`/`memmove` do jogo com 4 KiB ou mais agora invalidam de uma vez as páginas limpas do destino (o `memmove` sobreposto da glibc copia de trás para frente e gerava uma falha `SIGSEGV` + `mprotect` por página de 4 KiB, chegando a ~70 mil por segundo). Páginas modificadas pela GPU continuam protegidas, preservando os readbacks. Inclui *write-ahead* reverso para escritas sequenciais decrescentes e fusão da falha com o *write-ahead* num único `mprotect` (`SOTC_BULK_INVALIDATE=0`, `SOTC_BACKWARD_WRITE_AHEAD=0` e `SOTC_FUSE_WRITE_AHEAD=0` desligam cada parte). Benchmark A/B de 120 s: falhas de escrita/s `-91%` (`17.092 → 1.455` travado a 30 FPS; `21.375 → 1.982` destravado, pico `70.405 → 2.918`), `mprotect`s liberando escrita por frame `-88% a -90%`, `p99` `32,7 → 28,6 ms` e pior quadro `43,1 → 37,3 ms` na GTX 1070 + Ryzen 5 5500; FPS médio inalterado (limitado pela GPU).
+- 🎛️ **Recompilador de shaders**: barreiras LDS Wave64 coalescidas (bit a bit idênticas; `20 → 5` barreiras no shader mais pesado, `-21%` de tempo no `0xa787a8ab`) e `SOTC_FP_CONTRACT` opcional para contração FMA em compute/fragment.
+- 🔧 `SetSrtReadProtectedPages` vetorizado em palavras de 64 páginas.
+
+### English
+- ⚡ **Linux write-fault storm fix**: the game's `memset`/`memcpy`/`memmove` of 4 KiB or more now pre-invalidate the destination's clean pages in one pass (glibc's overlapping `memmove` copies backwards and caused one `SIGSEGV` + `mprotect` per 4 KiB page, up to ~70k per second). GPU-modified pages stay protected, so readbacks are preserved. Also adds backward write-ahead for descending sequential writes and fuses the fault with the write-ahead into a single `mprotect` (`SOTC_BULK_INVALIDATE=0`, `SOTC_BACKWARD_WRITE_AHEAD=0` and `SOTC_FUSE_WRITE_AHEAD=0` turn each part off). 120 s A/B: guest write faults/s `-91%` (`17,092 → 1,455` at the 30 FPS cap; `21,375 → 1,982` uncapped, peak `70,405 → 2,918`), writable `mprotect`s per frame `-88% to -90%`, `p99` `32.7 → 28.6 ms`, worst frame `43.1 → 37.3 ms` on GTX 1070 + Ryzen 5 5500; average FPS unchanged (GPU-bound).
+- 🎛️ **Shader recompiler**: coalesced Wave64 LDS barriers (bit-exact; `20 → 5` barriers in the heaviest shader, `-21%` time in `0xa787a8ab`) and opt-in `SOTC_FP_CONTRACT` FMA contraction for compute/fragment stages.
+- 🔧 Vectorized `SetSrtReadProtectedPages` over 64-page words.
+
 ## 0.81.0 — 2026-11-28
 - ⚡ **Otimizações de Vulkan e `BufferCache`**:
   - Barreiras WAR somente de execução em `Runtime::FlushBarriers()` (`dstAccessMask = eNone` quando `srcAccessMask == eNone`), evitando invalidações desnecessárias de cache L2 na GPU.
