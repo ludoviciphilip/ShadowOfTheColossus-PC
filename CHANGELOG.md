@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.81.0 — 2026-11-28
+- ⚡ **Otimizações de Vulkan e `BufferCache`**:
+  - Barreiras WAR somente de execução em `Runtime::FlushBarriers()` (`dstAccessMask = eNone` quando `srcAccessMask == eNone`), evitando invalidações desnecessárias de cache L2 na GPU.
+  - Fast path para origens de staging em `Runtime::CopyBuffer()` (`SynchronizeMemory` e `UpdateBdaPageTable`) e cache `gpu_mod_cache` de 8 slots em `BufferCache::AddGpuModified` (`+1,74 FPS / +4,0%` no benchmark A/B intercalado na GTX 1070 + Ryzen 5 5500).
+- ⚡ **Otimizações de travas e `PageManager` no Linux**:
+  - `RecursiveLockTable` inline de 16 entradas sem alocação no heap em `recursive_lock.cpp` (elimina `malloc`/`free` dentro do handler `SIGSEGV`), cache `thread_local` de 4 entradas em `Rasterizer::IsMapped` com geração atômica `mapped_ranges_gen` e travas em faixa de 64 KiB (`LOCK_SHIFT = 4`, ~16× menos RAM de mutexes) no `PageManager` (`40,30 → 46,92 FPS`, `>50 ms: 30 → 0`, pior quadro `213,2 → 46,8 ms` no benchmark idle).
+- 🪟 **Build e empacotamento automático para Windows no CI/CD**:
+  - Novo workflow `Windows Package` (MSYS2 `CLANG64` + PyInstaller + geração automática dos ícones Xbox) compilando, testando e anexando `SotC-PC.zip` diretamente às releases do GitHub junto ao AppImage e `.tar.gz` do Linux — habilitando o auto-updater do launcher nas duas plataformas.
+
+### English
+- ⚡ **Vulkan & `BufferCache` optimizations**:
+  - Execution-only WAR barriers in `Runtime::FlushBarriers()` (`dstAccessMask = eNone` when `srcAccessMask == eNone`), avoiding unnecessary GPU L2 cache invalidations.
+  - Staging-source fast path in `Runtime::CopyBuffer()` (`SynchronizeMemory` and `UpdateBdaPageTable`) and an 8-slot `gpu_mod_cache` in `BufferCache::AddGpuModified` (`+1.74 FPS / +4.0%` in interleaved A/B benchmarks on GTX 1070 + Ryzen 5 5500).
+- ⚡ **Linux lock & `PageManager` optimizations**:
+  - Allocation-free inline 16-entry `RecursiveLockTable` in `recursive_lock.cpp` (eliminating `malloc`/`free` inside `SIGSEGV` fault handlers), 4-entry `thread_local` interval cache in `Rasterizer::IsMapped` guarded by atomic `mapped_ranges_gen`, and 64 KiB striped locks (`LOCK_SHIFT = 4`, ~16× less mutex RAM) with hoisted L1 lookups in `PageManager` (`40.30 → 46.92 FPS`, `>50 ms: 30 → 0`, worst frame `213.2 → 46.8 ms` on clean idle hardware).
+- 🪟 **Automated Windows CI/CD build & release packaging**:
+  - New `Windows Package` GitHub Actions workflow (MSYS2 `CLANG64` + PyInstaller + automatic Xbox button glyph generation) building, testing, and attaching `SotC-PC.zip` directly to GitHub Releases alongside the Linux `AppImage` and `.tar.gz` — powering the launcher auto-updater on both platforms.
+
 ## 0.80.0 — 2026-11-28
 - 🔄 **Auto-updater completo no launcher (Linux AppImage, `.tar.gz` portátil e Windows `.zip`)**: verifica novas releases do GitHub ao abrir ou sob demanda (*Procurar atualização*), exibe banner no topo, janela rolável com notas da versão e diálogo de progresso com barra e botão *Cancelar*. Valida tamanho, **SHA-256** e integridade do pacote, faz substituição atômica com backup e rollback automático em caso de falha, mantendo saves, caches de shaders e `sotc.ini`.
 - ⚡ **Otimizações de memória e travas no Linux (Fase 3)**:
