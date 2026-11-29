@@ -53,7 +53,6 @@ jobs:
         with:
           msystem: CLANG64
           update: true
-          pacboy: false
           install: >-
             git patch
             mingw-w64-clang-x86_64-toolchain
@@ -103,7 +102,7 @@ jobs:
           export SOTC_UPDATE_REPO="${{ github.repository }}"
           bash packaging/windows/package_sotc.sh
           ls -lh dist/SotC-PC.zip
-          "$WINPYTHON" -c "import zipfile; z=zipfile.ZipFile('dist/SotC-PC.zip'); names=set(z.namelist()); req=['SotC-PC/SotC.exe','SotC-PC/bin/bb-probe.exe','SotC-PC/bin/bb-gpu-capabilities.exe','SotC-PC/launcher/update_repo.txt']; missing=[r for r in req if r not in names]; assert not missing, f'Missing in zip: {missing}'; print(f'Verified {len(names)} entries in dist/SotC-PC.zip')"
+          "$WINPYTHON" -c "import zipfile; z=zipfile.ZipFile('dist/SotC-PC.zip'); names=set(z.namelist()); req=['SotC-PC/SotC.exe','SotC-PC/bin/bb-probe.exe','SotC-PC/bin/bb-gpu-capabilities.exe','SotC-PC/launcher/update_repo.txt','SotC-PC/glyphs/xbox/dbb1926987bdbf8e.png']; missing=[r for r in req if r not in names]; assert not missing, f'Missing in zip: {missing}'; print(f'Verified {len(names)} entries in dist/SotC-PC.zip')"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'

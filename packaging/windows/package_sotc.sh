@@ -37,6 +37,7 @@ if [[ -n "${SOTC_UPDATE_REPO:-}" ]]; then
     echo "Updates: from $SOTC_UPDATE_REPO"
 fi
 # Xbox-style button icons drawn for the port (tools/make_button_icons.py).
+[[ -d glyphs/xbox ]] || "$python" "$(cygpath -w "$PWD/tools/make_button_icons.py")"
 cp -r glyphs "$dest/"
 # Without debug information (out/ keeps the symbols for crash reports).
 for exe in bb-probe.exe bb-gpu-capabilities.exe; do
