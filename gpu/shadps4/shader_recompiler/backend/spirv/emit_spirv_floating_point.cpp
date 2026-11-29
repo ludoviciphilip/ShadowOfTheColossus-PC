@@ -31,7 +31,28 @@ static Id Clamp(EmitContext& ctx, Id type, Id value, Id lo, Id hi) {
                             : ctx.OpFClamp(type, value, lo, hi);
 }
 
+// sotc: allow FMA contraction (FMUL + FADD -> FFMA) in selected shader stages.
+// PS4 GCN V_MAD_F32/V_MAC_F32 are translated to OpFMul + OpFAdd, so unconditional NoContraction
+// doubles FP32 ALU instructions on NVIDIA GPUs.
+// SOTC_FP_CONTRACT=0: legacy unconditional NoContraction (default while benchmarking).
+// SOTC_FP_CONTRACT=1: omit NoContraction in Compute shaders only.
+// SOTC_FP_CONTRACT=2: omit NoContraction in Compute and Fragment shaders.
+// SOTC_FP_CONTRACT=3: omit NoContraction in all shader stages.
+static int FpContractMode() {
+    static const int mode = [] {
+        const char* v = std::getenv("SOTC_FP_CONTRACT");
+        return v ? std::atoi(v) : 0;
+    }();
+    return mode;
+}
+
 Id Decorate(EmitContext& ctx, IR::Inst* inst, Id op) {
+    const int mode = FpContractMode();
+    if (mode >= 3 ||
+        (mode == 1 && ctx.hw_stage == HwStage::Compute) ||
+        (mode == 2 && (ctx.hw_stage == HwStage::Compute || ctx.hw_stage == HwStage::Fragment))) {
+        return op;
+    }
     ctx.Decorate(op, spv::Decoration::NoContraction);
     return op;
 }

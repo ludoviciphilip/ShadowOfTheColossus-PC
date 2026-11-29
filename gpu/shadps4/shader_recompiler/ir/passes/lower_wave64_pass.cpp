@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <optional>
 #include <queue>
+#include <unordered_map>
 #include <unordered_set>
 #include "common/elf_info.h"
 #include "common/logging/classes.h"
@@ -211,6 +212,38 @@ bool Wave64UniformBranchesEnabled() {
     return sotc && wave64_uniform_default != 0;
 }
 
+// sotc: allocate distinct 8-byte-aligned LDS scratch slots per Wave64 Ballot/ReadLane in uniform
+// non-loop blocks (eliminating the trailing WAR barrier) and coalesce ReadLane ops in the same
+// basic block sharing (value, lane & 31) so pairs like ReadLane(v, 0) + ReadLane(v, 32) share
+// one store + one barrier instead of four barriers. SOTC_WAVE64_COALESCE=0 restores legacy.
+static bool Wave64CoalesceEnabled() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("SOTC_WAVE64_COALESCE");
+        return !v || v[0] != '0';
+    }();
+    return enabled;
+}
+
+struct ReadLaneSlotKey {
+    const IR::Block* block;
+    u64 value_id;
+    IR::Type value_type;
+    u32 lane32;
+
+    bool operator==(const ReadLaneSlotKey&) const = default;
+};
+
+struct ReadLaneSlotKeyHash {
+    size_t operator()(const ReadLaneSlotKey& k) const noexcept {
+        size_t h = std::hash<const void*>{}(k.block);
+        h ^= std::hash<u64>{}(k.value_id) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= std::hash<u32>{}(static_cast<u32>(k.value_type)) + 0x9e3779b9ULL + (h << 6) +
+             (h >> 2);
+        h ^= std::hash<u32>{}(k.lane32) + 0x9e3779b9ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
 // Reads of a fixed lane that does not exist on the host (at or past `lanes`) are undefined for
 // OpGroupNonUniformBroadcast. When the value read is a reduction step, the missing lane contributes
 // the reduction identity (folding it onto an existing lane would count that lane twice, e.g.
@@ -333,11 +366,25 @@ void LowerWave64BallotPass(IR::Program& program, const RuntimeInfo& runtime_info
         return;
     }
 
+    u32 lds_ops = 0;
+    for (const IR::Inst* inst : worklist) {
+        if (inst->GetOpcode() == IR::Opcode::Ballot || inst->GetOpcode() == IR::Opcode::ReadLane) {
+            ++lds_ops;
+        }
+    }
+
     const u32 scratch_base = Common::AlignUp(runtime_info.hw.cs.shared_memory_size, sizeof(u64));
-    const u32 scratch_size =
+    const u32 raw_slot_size =
         (Common::AlignUp(num_threads, 64) / profile.subgroup_size) * sizeof(u32);
-    program.info.shared_memory_scratch_size =
-        scratch_base + scratch_size - runtime_info.hw.cs.shared_memory_size;
+    const u32 slot_stride = Common::AlignUp(raw_slot_size, sizeof(u64));
+    const bool multi_slot =
+        Wave64CoalesceEnabled() && lds_ops > 0 &&
+        scratch_base <= profile.max_shared_memory_size &&
+        static_cast<u64>(lds_ops) * slot_stride <=
+            static_cast<u64>(profile.max_shared_memory_size - scratch_base);
+
+    std::unordered_map<ReadLaneSlotKey, u32, ReadLaneSlotKeyHash> readlane_slots;
+    u32 used_slots = 0;
 
     for (IR::Inst* inst : worklist) {
         LOG_INFO(Render_Recompiler, "Lowering {} instruction for wave64", inst->GetOpcode());
@@ -345,27 +392,55 @@ void LowerWave64BallotPass(IR::Program& program, const RuntimeInfo& runtime_info
         const IR::U32 invocation_index = ir.GetAttributeU32(IR::Attribute::LocalInvocationIndex);
         const IR::U32 subgroup_id = ir.ShiftRightLogical(invocation_index, ir.Imm32(5));
         if (inst->GetOpcode() == IR::Opcode::Ballot) {
+            const u32 slot_base =
+                multi_slot ? (scratch_base + (used_slots++) * slot_stride) : scratch_base;
             const IR::U32 mask_low =
                 IR::U32{ir.CompositeExtract(ir.UnpackUint2x32(ir.Ballot(IR::U1{inst->Arg(0)})), 0)};
             const IR::U32 offset =
-                ir.IAdd(ir.Imm32(scratch_base), ir.ShiftLeftLogical(subgroup_id, ir.Imm32(2u)));
+                ir.IAdd(ir.Imm32(slot_base), ir.ShiftLeftLogical(subgroup_id, ir.Imm32(2u)));
             ir.WriteShared(32, mask_low, offset);
             ir.Barrier();
             const IR::U64 mask = IR::U64{ir.LoadShared(64, false, offset)};
-            ir.Barrier();
+            if (!multi_slot) {
+                ir.Barrier();
+            }
             inst->ReplaceUsesWithAndRemove(mask);
         } else if (inst->GetOpcode() == IR::Opcode::ReadLane) {
-            const IR::U32 lane32 = ir.BitwiseAnd(IR::U32{inst->Arg(1)}, ir.Imm32(31));
+            const u32 lane_imm = inst->Arg(1).U32();
+            const u32 lane32_imm = lane_imm & 31u;
+            const IR::Value src_val = inst->Arg(0);
+            const u64 value_id =
+                src_val.IsImmediate() ? src_val.Hash()
+                                      : static_cast<u64>(reinterpret_cast<uintptr_t>(src_val.Inst()));
+            const ReadLaneSlotKey key{inst->GetParent(), value_id, src_val.Type(), lane32_imm};
+
+            u32 slot_base = scratch_base;
+            bool need_write = true;
+            if (multi_slot) {
+                if (const auto it = readlane_slots.find(key); it != readlane_slots.end()) {
+                    slot_base = it->second;
+                    need_write = false;
+                } else {
+                    slot_base = scratch_base + (used_slots++) * slot_stride;
+                    readlane_slots.emplace(key, slot_base);
+                }
+            }
+
             const IR::U32 half = ir.ShiftRightLogical(IR::U32{inst->Arg(1)}, ir.Imm32(5u));
             const IR::U32 offset =
-                ir.IAdd(ir.Imm32(scratch_base), ir.ShiftLeftLogical(subgroup_id, ir.Imm32(2u)));
-            ir.WriteShared(32, ir.ReadLane(IR::U32{inst->Arg(0)}, lane32), offset);
-            ir.Barrier();
+                ir.IAdd(ir.Imm32(slot_base), ir.ShiftLeftLogical(subgroup_id, ir.Imm32(2u)));
+            if (need_write) {
+                const IR::U32 lane32 = ir.BitwiseAnd(IR::U32{inst->Arg(1)}, ir.Imm32(31));
+                ir.WriteShared(32, ir.ReadLane(IR::U32{src_val}, lane32), offset);
+                ir.Barrier();
+            }
             const IR::U32 value =
                 IR::U32{ir.LoadShared(32, false,
                                       ir.IAdd(ir.BitwiseAnd(offset, ir.Imm32(~7u)),
                                               ir.ShiftLeftLogical(half, ir.Imm32(2u))))};
-            ir.Barrier();
+            if (!multi_slot) {
+                ir.Barrier();
+            }
             inst->ReplaceUsesWithAndRemove(value);
         } else if (inst->GetOpcode() == IR::Opcode::MaskedBitCount32) {
             const IR::U32 subgroup_invocation_id = ir.BitwiseAnd(invocation_index, ir.Imm32(63));
@@ -377,6 +452,12 @@ void LowerWave64BallotPass(IR::Program& program, const RuntimeInfo& runtime_info
                 ir.BitCount(ir.BitwiseAnd(IR::U32{inst->Arg(0)}, thread_mask))};
             inst->ReplaceUsesWithAndRemove(ir.IAdd(masked_value, IR::U32{inst->Arg(1)}));
         }
+    }
+
+    if (lds_ops > 0) {
+        const u32 scratch_size = multi_slot ? (used_slots * slot_stride) : raw_slot_size;
+        program.info.shared_memory_scratch_size =
+            scratch_base + scratch_size - runtime_info.hw.cs.shared_memory_size;
     }
 }
 
