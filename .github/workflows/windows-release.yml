@@ -1,0 +1,121 @@
+# sotc: builds, tests, and packages the native Windows x86_64 bundle (MSYS2 CLANG64 +
+# PyInstaller) into SotC-PC.zip (expected by launcher/sotc_update.py), attaching it on releases.
+name: Windows Package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach artifacts to (optional, e.g. v0.80.1)
+        required: false
+        default: ''
+      ref:
+        description: Commit, branch or tag to build
+        required: false
+        default: main
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || (github.event_name == 'workflow_dispatch' && inputs.ref) || '' }}
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Set up native Windows Python (for PyInstaller)
+        id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python packaging dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller pillow certifi
+
+      - name: Set up MSYS2 CLANG64 toolchain and libraries
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          pacboy: false
+          install: >-
+            git patch
+            mingw-w64-clang-x86_64-toolchain
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-python
+            mingw-w64-clang-x86_64-vulkan-headers
+            mingw-w64-clang-x86_64-vulkan-loader
+            mingw-w64-clang-x86_64-vulkan-memory-allocator
+            mingw-w64-clang-x86_64-glslang
+            mingw-w64-clang-x86_64-sdl3
+            mingw-w64-clang-x86_64-fmt
+            mingw-w64-clang-x86_64-boost
+            mingw-w64-clang-x86_64-robin-map
+            mingw-w64-clang-x86_64-xxhash
+            mingw-w64-clang-x86_64-ffmpeg
+            mingw-w64-clang-x86_64-zydis
+            mingw-w64-clang-x86_64-spirv-tools
+            mingw-w64-clang-x86_64-spirv-headers
+            mingw-w64-clang-x86_64-spirv-cross
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          export MSYS2_ROOT=$(cygpath -u "$(cygpath -w /)")
+          bash build.sh
+          ls -lh out/bb-probe.exe out/bb-gpu-capabilities.exe
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          export MSYS2_ROOT=$(cygpath -u "$(cygpath -w /)")
+          WINPY=$(cygpath -u "${{ steps.setup-python.outputs.python-path }}")
+          "$WINPY" tools/gen_menu_text.py --check
+          ninja -C out/gpu shader-profile-test
+          ./out/gpu/shader-profile-test.exe
+          "$WINPY" -m unittest discover -s tests
+
+      - name: Package Windows zip
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          export MSYS2_ROOT=$(cygpath -u "$(cygpath -w /)")
+          export WINPYTHON=$(cygpath -u "${{ steps.setup-python.outputs.python-path }}")
+          export SOTC_UPDATE_REPO="${{ github.repository }}"
+          bash packaging/windows/package_sotc.sh
+          ls -lh dist/SotC-PC.zip
+          "$WINPYTHON" -c "import zipfile; z=zipfile.ZipFile('dist/SotC-PC.zip'); names=set(z.namelist()); req=['SotC-PC/SotC.exe','SotC-PC/bin/bb-probe.exe','SotC-PC/bin/bb-gpu-capabilities.exe','SotC-PC/launcher/update_repo.txt']; missing=[r for r in req if r not in names]; assert not missing, f'Missing in zip: {missing}'; print(f'Verified {len(names)} entries in dist/SotC-PC.zip')"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        with:
+          name: SotC-PC-windows-x86_64
+          path: dist/SotC-PC.zip
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$env:TAG" dist/SotC-PC.zip --clobber --repo "$env:GITHUB_REPOSITORY"
