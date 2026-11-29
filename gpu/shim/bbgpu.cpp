@@ -494,6 +494,22 @@ extern "C" int bbgpu_handle_fault(void* ucontext, void* address) {
     return Core::Signals::Instance()->DispatchAccessViolation(ucontext, address) ? 1 : 0;
 }
 
+extern "C" void bbgpu_invalidate_write(uintptr_t address, uint64_t size) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("SOTC_BULK_INVALIDATE");
+        return !v || v[0] != '0';
+    }();
+    if (!enabled || size == 0) {
+        return;
+    }
+    auto* memory = Core::Memory::Instance();
+    auto* rasterizer = memory ? memory->GetRasterizer() : nullptr;
+    if (!rasterizer || rasterizer->IsGpuSideThread()) {
+        return;
+    }
+    rasterizer->PreInvalidateBulkWrite(address, size);
+}
+
 extern "C" void bbgpu_set_fps_target_slot(void* slot) {
     SotcFpsCap::target_slot.store(slot, std::memory_order_relaxed);
 }
