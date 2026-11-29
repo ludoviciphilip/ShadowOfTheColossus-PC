@@ -121,13 +121,15 @@ void Runtime::TickFrame() {
 }
 
 void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* dst,
-                         std::span<const vk::BufferCopy> copies) {
+                         std::span<const vk::BufferCopy> copies, bool src_is_staging) {
     SotcGpuTimes::Note(SotcGpuTimes::CBufCopy); // sotc: SOTC_GPU_TIMES
     scheduler.EndRendering();
 
     bool needs_flush{};
     for (const auto& copy : copies) {
-        needs_flush |= IsBufferAccessed(src, copy.srcOffset, copy.size);
+        if (!src_is_staging) {
+            needs_flush |= IsBufferAccessed(src, copy.srcOffset, copy.size);
+        }
         needs_flush |= IsBufferAccessed(dst, copy.dstOffset, copy.size, true);
     }
     if (needs_flush) {
@@ -138,8 +140,10 @@ void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* 
     cmdbuf.copyBuffer(src->Handle(), dst->Handle(), copies);
 
     for (const auto& copy : copies) {
-        AccessBuffer(src, copy.srcOffset, copy.size, vk::PipelineStageFlagBits2::eCopy,
-                     vk::AccessFlagBits2::eTransferRead);
+        if (!src_is_staging) {
+            AccessBuffer(src, copy.srcOffset, copy.size, vk::PipelineStageFlagBits2::eCopy,
+                         vk::AccessFlagBits2::eTransferRead);
+        }
         AccessBuffer(dst, copy.dstOffset, copy.size, vk::PipelineStageFlagBits2::eCopy,
                      vk::AccessFlagBits2::eTransferWrite);
     }
@@ -876,8 +880,13 @@ void Runtime::FlushBarriers() {
     SotcGpuTimes::Note(SotcGpuTimes::CBarrier); // sotc: SOTC_GPU_TIMES
     vk::DependencyInfo dep_info{};
 
-    if (memory_barrier.srcStageMask) {
-        dep_info.pMemoryBarriers = &memory_barrier;
+    vk::MemoryBarrier2 mem_barrier = memory_barrier;
+    if (mem_barrier.srcStageMask) {
+        if (!mem_barrier.srcAccessMask) {
+            // WAR-only execution barrier: no prior writes to make available/visible.
+            mem_barrier.dstAccessMask = vk::AccessFlagBits2::eNone;
+        }
+        dep_info.pMemoryBarriers = &mem_barrier;
         dep_info.memoryBarrierCount = 1U;
     }
     if (!image_barriers.empty()) {

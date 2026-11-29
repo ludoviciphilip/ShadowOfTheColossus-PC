@@ -182,6 +182,7 @@ void BufferCache::DropGpuModified(VAddr device_addr, u64 size) {
         {
             std::unique_lock gpu_modified_lock{gpu_modified_mutex};
             gpu_modified_ranges.Subtract(device_addr, size);
+            InvalidateGpuModCache();
         }
         memory_tracker->UnmarkRegionAsGpuModified(device_addr, size, false);
         MarkInflightReadbacksDirty(device_addr, size);
@@ -443,6 +444,7 @@ void BufferCache::LiftStaleReadProtection(VAddr addr, u64 size) {
     if (unbound_bytes) {
         std::unique_lock gpu_modified_lock{gpu_modified_mutex};
         gpu_modified_ranges.Subtract(lo, hi - lo);
+        InvalidateGpuModCache();
     }
     memory_tracker->UnmarkRegionAsGpuModified(lo, hi - lo, false);
     SotcStats::read_fault_stale_gpu.fetch_add(1, std::memory_order_relaxed);
@@ -1213,6 +1215,7 @@ void BufferCache::SubtractDownloaded(std::span<const ReadbackItem> items) {
             }
         }
     }
+    InvalidateGpuModCache();
     gpu_modified_lock.unlock();
     for (const VAddr page : clear_pages) {
         memory_tracker->UnmarkRegionAsGpuModified(page, 4_KB, false);
@@ -1940,6 +1943,14 @@ void BufferCache::AddGpuModified(VAddr addr, u64 size) {
         const char* v = std::getenv("SOTC_GPUMOD_NOGROW_SKIP");
         return !v || v[0] != '0';
     }();
+    const VAddr end = addr + size;
+    if (!SotcStats::kRbAge && size != 0) {
+        for (u32 i = 0; i < gpu_mod_cache_count; ++i) {
+            if (addr >= gpu_mod_cache[i].lo && end <= gpu_mod_cache[i].hi) [[likely]] {
+                return;
+            }
+        }
+    }
     bool grew;
     {
         std::unique_lock gpu_modified_lock{gpu_modified_mutex};
@@ -1951,6 +1962,12 @@ void BufferCache::AddGpuModified(VAddr addr, u64 size) {
                 write_ticks[page] = mark;
             }
         }
+    }
+    if (size != 0) {
+        const u32 slot = gpu_mod_cache_count < gpu_mod_cache.size()
+                             ? gpu_mod_cache_count++
+                             : (gpu_mod_cache_next++ & 7u);
+        gpu_mod_cache[slot] = {addr, end};
     }
     if (!clean_pages_used || size == 0 || (!grew && nogrow_skip)) {
         return;
@@ -2250,6 +2267,7 @@ bool BufferCache::TryReplaceFromCpu(VAddr addr, const void* data, u64 size) {
     {
         std::unique_lock gpu_modified_lock{gpu_modified_mutex};
         gpu_modified_ranges.Subtract(addr, size);
+        InvalidateGpuModCache();
     }
     memory_tracker->UnmarkRegionAsGpuModified(addr, size, false);
     MarkInflightReadbacksDirty(addr, size);
@@ -2294,6 +2312,7 @@ bool BufferCache::TryFillThroughFromCpu(VAddr addr, const void* data, u64 size, 
         // sotc: the command processor reads the set under the shared lock (ReadClean).
         std::unique_lock gpu_modified_lock{gpu_modified_mutex};
         gpu_modified_ranges.Subtract(addr, size);
+        InvalidateGpuModCache();
     }
     memory_tracker->UnmarkRegionAsGpuModified(addr, size, false);
     MarkInflightReadbacksDirty(addr, size);
@@ -2652,7 +2671,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
     }
 
     staging.Flush();
-    runtime.CopyBuffer(staging.buffer, bda_pagetable_buffer.get(), copies);
+    runtime.CopyBuffer(staging.buffer, bda_pagetable_buffer.get(), copies, true);
 }
 
 bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 size,
@@ -2774,7 +2793,7 @@ bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 
             }
         }
         Vulkan::SotcGpuTimes::Note(Vulkan::SotcGpuTimes::CUpload); // sotc: SOTC_GPU_TIMES
-        runtime.CopyBuffer(staging.buffer, arena, copies);
+        runtime.CopyBuffer(staging.buffer, arena, copies, true);
         for (const auto& copy : copies) {
             RecordCurrentWrite(arena->cpu_addr + copy.dstOffset, copy.size);
         }
@@ -3124,6 +3143,7 @@ void BufferCache::ReleaseBlocks(u64 first_block, u64 end_block, bool finish) {
         std::unique_lock gpu_modified_lock{gpu_modified_mutex};
         gpu_modified_ranges.Subtract(first_block << block_shift,
                                      (end_block - first_block) << block_shift);
+        InvalidateGpuModCache();
     }
     // sotc: a bind of the same blocks (the guest maps them again) must not share the unbind's
     // sparse bind batch: binds of one range within a batch are not ordered (the evicted blocks

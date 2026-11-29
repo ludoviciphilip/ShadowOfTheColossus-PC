@@ -457,6 +457,16 @@ private:
     bool clean_pages_used = false;
     std::atomic<u64> clean_map_generation{};
     std::atomic<bool> async_uploads{}; ///< sotc: copies into staging memory still running
+    struct GpuModCacheSlot {
+        VAddr lo{};
+        VAddr hi{};
+    };
+    std::array<GpuModCacheSlot, 8> gpu_mod_cache{};
+    u32 gpu_mod_cache_count{};
+    u32 gpu_mod_cache_next{};
+    void InvalidateGpuModCache() noexcept {
+        gpu_mod_cache_count = 0;
+    }
     void AddGpuModified(VAddr addr, u64 size);
 
     /// GPU writes recorded into the command buffer still being built (tick current_writes_tick).
