@@ -134,8 +134,9 @@ _context = None
 
 def _ssl_context():
     """Verifying context with every root available: the system's (on Windows the ROOT and CA
-    stores, loaded by create_default_context) plus certifi's bundle when it is installed, which
-    has the roots Windows has not downloaded yet (issue #359). Verification is never disabled."""
+    stores, loaded by create_default_context), certifi's bundle when installed (issue #359), and
+    standard Linux CA bundle paths plus the AppImage's bundled fallback (an Ubuntu-built AppImage
+    hardcodes /usr/lib/ssl which does not exist on Arch/Fedora/SteamOS). Verification is never disabled."""
     global _context
     if _context is None:
         context = ssl.create_default_context()
@@ -144,6 +145,19 @@ def _ssl_context():
             context.load_verify_locations(cafile=certifi.where())
         except (ImportError, OSError, ssl.SSLError):
             pass
+        if sys.platform.startswith('linux'):
+            bundled = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   'ssl', 'ca-certificates.crt')
+            for ca_path in ('/etc/ssl/certs/ca-certificates.crt',
+                            '/etc/pki/tls/certs/ca-bundle.crt',
+                            '/etc/ssl/ca-bundle.pem',
+                            '/etc/ssl/cert.pem',
+                            bundled):
+                if os.path.isfile(ca_path):
+                    try:
+                        context.load_verify_locations(cafile=ca_path)
+                    except (OSError, ssl.SSLError):
+                        pass
         _context = context
     return _context
 

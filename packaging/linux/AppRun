@@ -20,6 +20,16 @@ unset LD_PRELOAD PYTHONHOME PYTHONPATH
 PYTHON="$APP/python/bin/python3"
 # Tcl/Tk's scripts of the bundled Tk, not those of a host Tcl of another version.
 export TCL_LIBRARY="$APP/python/tcl" TK_LIBRARY="$APP/python/tk"
+# Ubuntu-built libssl looks under /usr/lib/ssl; point it at the host CA bundle (or our fallback).
+if [[ -z ${SSL_CERT_FILE:-} ]]; then
+    for ca_file in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
+                   /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem "$APP/ssl/ca-certificates.crt"; do
+        if [[ -f $ca_file ]]; then
+            export SSL_CERT_FILE="$ca_file"
+            break
+        fi
+    done
+fi
 
 case ${1:-} in
 --setup) ;;

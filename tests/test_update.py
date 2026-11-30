@@ -59,6 +59,17 @@ class SslTests(unittest.TestCase):
             context = sotc_update._ssl_context()
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
 
+    def test_linux_ca_bundle_loaded_without_certifi(self):
+        with unittest.mock.patch.object(sys, 'platform', 'linux'), \
+                unittest.mock.patch.dict(sys.modules, {'certifi': None}), \
+                unittest.mock.patch('ssl.create_default_context') as mk_ctx, \
+                unittest.mock.patch('os.path.isfile', side_effect=lambda p: p == '/etc/ssl/certs/ca-certificates.crt'):
+            mock_ctx = unittest.mock.MagicMock()
+            mk_ctx.return_value = mock_ctx
+            context = sotc_update._ssl_context()
+        self.assertIs(context, mock_ctx)
+        mock_ctx.load_verify_locations.assert_called_once_with(cafile='/etc/ssl/certs/ca-certificates.crt')
+
     def test_cert_error(self):
         failure = ssl.SSLCertVerificationError(1, 'CERTIFICATE_VERIFY_FAILED')
         self.assertTrue(sotc_update.is_cert_error(failure))

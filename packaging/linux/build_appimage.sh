@@ -69,6 +69,14 @@ pil_dir=$(python3 -c 'import os, PIL; print(os.path.dirname(PIL.__file__))')
 pil=$python/lib/python3/dist-packages/PIL
 mkdir -p "$(dirname "$pil")"
 cp -a "$pil_dir" "$pil"
+# Bundled CA roots fallback for distros whose OpenSSL CA directory differs from the build host.
+for ca_file in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    if [[ -f $ca_file ]]; then
+        mkdir -p "$app/ssl"
+        cp -L "$ca_file" "$app/ssl/ca-certificates.crt"
+        break
+    fi
+done
 
 # Every library the given binaries load, except the base system, the port's own GPU library and
 # what loads the host's own plugins or is loaded by them into the same process: the Vulkan
